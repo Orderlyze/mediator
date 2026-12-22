@@ -69,6 +69,7 @@
         <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="UsedCollectionsOnly" Visible="false"/>
         <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="OmitEnumConverterAttributes" Visible="false"/>
         <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="IgnoreUnknownValues" Visible="false"/>
+        <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="UseEnumNames" Visible="false"/>
         <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="ContractPrefix" Visible="false"/>
         <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="ContractPostfix" Visible="false"/>
         <!-- operation list: one operationId or schema name per line, path relative to the OpenAPI file; only those are generated -->
@@ -87,6 +88,7 @@
                              UsedCollectionsOnly="%(MediatorHttp.UsedCollectionsOnly)"
                              OmitEnumConverterAttributes="%(MediatorHttp.OmitEnumConverterAttributes)"
                              IgnoreUnknownValues="%(MediatorHttp.IgnoreUnknownValues)"
+                             UseEnumNames="%(MediatorHttp.UseEnumNames)"
                              ContractPrefix="%(MediatorHttp.ContractPrefix)"
                              ContractPostfix="%(MediatorHttp.ContractPostfix)"
                              Operations="%(MediatorHttp.Operations)"

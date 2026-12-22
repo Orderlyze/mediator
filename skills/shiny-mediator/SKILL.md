@@ -33,6 +33,10 @@ triggers:
   - polymorphism
   - oneOf
   - allOf
+  - itemSchema
+  - text/event-stream
+  - defaultMapping
+  - deprecated
   - swagger
   - contract-first
   - strongly typed HTTP
@@ -55,6 +59,14 @@ triggers:
   - IL2026
   - IL3050
   - SHINYMED010
+  - SHINYMED_HTTP004
+  - SHINYMED_HTTP005
+  - UseEnumNames
+  - x-enumNames
+  - HttpParameterFormatter
+  - ShinyMediatorHttpRegistrationMethodName
+  - ShinyMediatorHttpRegistrationNamespace
+  - ShinyMediatorHttpRegistrationUseInternalClass
   - PublishAot
   - value type contract
   - ShinyJsonInclude
@@ -62,6 +74,11 @@ triggers:
   - No JsonTypeInfo registered
   - Shiny.Extensions.Serialization
   - Shiny.Mediator.AppFunctions
+  - Shiny.Mediator.TickerQ
+  - TickerQ
+  - AddTickerQCommandScheduling
+  - IScheduledCommand
+  - command scheduling
   - app functions
   - AppFunction
   - siri
@@ -108,6 +125,10 @@ Invoke this skill when the user wants to:
 **Documentation**: https://shinylib.net/mediator
 
 Shiny Mediator is AOT & trimming friendly, using source generators for automatic DI registration.
+
+**Target frameworks (v7+):** `Shiny.Mediator.Maui` and `Shiny.Mediator.Blazor` are
+`net11.0` only (MAUI 11 / Blazor 11) - scaffold MAUI and Blazor apps on `net11.0`. Every other package ships
+`net10.0` and `net11.0`.
 
 ### Core Patterns
 
@@ -167,6 +188,8 @@ builder.Services.AddShinyMediator(x => x
     .PreventEventExceptions()
 );
 ```
+
+Blazor WebAssembly needs no `<script>` tag: `Shiny.Mediator.Blazor` loads its `Mediator.js` (storage, connectivity) through a Blazor JS initializer. Apps that still include `<script src="_content/Shiny.Mediator.Blazor/Mediator.js"></script>` keep working; if a host does not run JS initializers, the first storage/connectivity call throws an `InvalidOperationException` naming that tag.
 
 **Uno Platform** (`App.xaml.cs`, Uno.Extensions hosting - the `IApplicationBuilder` overload tracks `builder.Window`):
 ```csharp
@@ -517,7 +540,19 @@ public class CreateOrderRequest : IRequest<OrderDto>
 }
 ```
 
-The source generator creates handler classes inheriting `BaseHttpRequestHandler` that build routes, add query/header parameters, serialize bodies, and call `IHttpClientFactory`.
+Contracts can be a `class`, a `record` or a `record class` (the attributes target classes, so structs and `record struct` are rejected by the compiler). For positional records, put the parameter attributes on the generated property with the `property:` target:
+```csharp
+[Post("/api/orders/{CustomerId}")]
+public record CreateOrder(
+    int CustomerId,                              // route parameter
+    [property: Body] CreateOrderBody Body,       // JSON request body
+    [property: Header("X-Api-Key")] string Key   // HTTP header
+) : IRequest<OrderDto>;
+```
+
+The source generator creates handler classes inheriting `BaseHttpRequestHandler` that build routes, add query/header parameters, serialize bodies, and call `IHttpClientFactory`. Contracts it cannot generate a handler for are reported as build errors instead of being skipped: `SHINYMED_HTTP001` (no `IRequest<T>` / `IStreamRequest<T>`), `SHINYMED_HTTP002` (more than one `[Body]`), `SHINYMED_HTTP003` (route parameter without a matching property), `SHINYMED_HTTP004` (missing route), `SHINYMED_HTTP005` (generic contract).
+
+Route, query and header values go through `HttpParameterFormatter`: culture-invariant (ISO 8601 dates, `DateOnly` as `yyyy-MM-dd`, `1234.5` decimals, `true`/`false`), route and query values URL-encoded, `null` query/header values skipped, collections repeated as `?tag=a&tag=b` (comma-separated in headers). Enums go by member name, or by number when the enum has `[JsonConverter(typeof(JsonNumberEnumConverter<T>))]`. **Never pre-format or `Uri.EscapeDataString` contract values** - they would be encoded twice. Properties not in the route and without `[Query]`/`[Header]`/`[Body]` are ignored.
 
 **Registration:**
 ```csharp
@@ -526,6 +561,8 @@ builder.Services.AddShinyMediator(x => x
     .AddStrongTypedHttpClient()   // Registers generated HTTP handlers
 );
 ```
+
+MSBuild properties: `ShinyMediatorHttpRegistrationMethodName` (default `AddStrongTypedHttpClient`), `ShinyMediatorHttpRegistrationClassName`, `ShinyMediatorHttpRegistrationNamespace` (default `RootNamespace`; also the handlers' namespace), `ShinyMediatorHttpRegistrationUseInternalClass` (`true` = internal registration class). Give each project with HTTP contracts its own method name.
 
 ### OpenAPI Client Generation
 
@@ -567,6 +604,9 @@ Generate contracts, models, and handlers directly from OpenAPI/Swagger specs. Ad
 | `UsedCollectionsOnly` | With `GenerateJsonConverters`: the resolver wires `List<T>`/`T[]` of a model only where generated code reaches it (member, body, response) - smaller AOT/ReadyToRun output; other model collections need their own type info |
 | `OmitEnumConverterAttributes` | With `GenerateJsonConverters`: generated enums carry no `[JsonConverter(JsonStringEnumConverter<E>/JsonNumberEnumConverter<E>)]` - the generated converters and resolver don't need it, NativeAOT would keep a converter per enum; reflection or own source-generated contexts then write string enums as numbers |
 | `IgnoreUnknownValues` | With `GenerateJsonConverters`: a value the document does not declare (a newer server) reads as absent instead of failing the response - an enum string becomes `default` for `E`, `null` for `E?` and is left out of a `List<E>` member; an unknown discriminator reads as `null`. Missing discriminators and other token types still throw; writing is unchanged |
+| `UseEnumNames` | `true` = name numeric enum members from `x-enumNames` / `x-enum-varnames` and add `[Flags]` for `x-enumFlags` (default off: `Value1`, `ValueMinus1`) |
+
+**Type mapping notes:** `format: decimal` → `decimal`, `format: byte` / `binary` → `byte[]` (base64), integer enums with values outside `int` → `enum : long`.
 
 **Discriminated (polymorphic) schemas** are always supported: a schema with a `discriminator` (either a
 `oneOf`/`anyOf` union as ASP.NET Core emits it, or `allOf: [$ref Base, {...}]` inheritance as NSwag/Swashbuckle
@@ -576,6 +616,23 @@ Deserialize to the base type (`List<Animal>`) and pattern-match on the variant (
 construct the variant (`new Dog { ... }`); do not set the discriminator by hand. Unmapped variants use their schema
 name as the value. `$type` becomes a `Type` property. A missing discriminator throws `JsonException`, an unknown one
 too - unless `IgnoreUnknownValues="true"`, where the variant reads as `null` (a list keeps the element as `null`).
+
+**Server-sent event streams:** an operation whose success response is `text/event-stream` (and no
+`application/json`) generates `IStreamRequest<T>, IServerSentEventsStream` instead of `IRequest<T>`. `T` is the event
+`data` type from OpenAPI 3.2 `itemSchema` (ASP.NET Core 11) or 3.0/3.1 `schema` (an envelope of
+`data`/`event`/`id`/`retry` or ASP.NET Core 10 `SseItem<T>` fields yields its `data` type; any other schema is the
+payload). Consume with `await foreach (var (ctx, item) in mediator.Request(new GetTicksHttpRequest()))`.
+
+**Discriminator `defaultMapping` (3.2):** missing or unknown discriminator values deserialize to that variant instead
+of throwing `JsonException`.
+
+**`deprecated: true`** on an operation, parameter or model property generates `[Obsolete]` (callers see CS0618; the
+generated handlers/converters suppress it).
+
+**Nullability:** a property is nullable when it isn't `required`, or when its schema allows null - OpenAPI 3.1
+`type: [x, "null"]`, or 3.0 `nullable: true`, including the type-less `nullable: true` + `allOf: [$ref]` shape
+Swashbuckle/NSwag emit for nullable references (generated as `TheRef?`, e.g. a nullable enum). A `oneOf` of
+plain types that includes `string` generates `string`.
 
 **Registration of generated OpenAPI client:**
 ```csharp
@@ -764,6 +821,29 @@ public class GetWeatherFunctionHandler : IAppFunctionHandler<GetWeatherFunction,
 ### Testing
 `AppFunctionDispatcher.Execute(new AppFunctionInvocation("create_order", AppFunctionPlatform.Apple), json, ct)` runs the real pipeline (bind → delegates → mediator → handler) and never throws - check `outcome.Status`, `ResultJson`, `Dialog`, `ErrorCode`, `Message`.
 
+## Durable Command Scheduling (TickerQ)
+
+`IScheduledCommand` contracts (or `context.SetCommandSchedule(...)`) run later through the registered
+`ICommandScheduler`. `AddInMemoryCommandScheduling()` loses them on restart; `Shiny.Mediator.TickerQ` persists them:
+
+```csharp
+builder.Services.AddShinyMediator(x => x.AddTickerQCommandScheduling());
+builder.Services.AddTickerQ(options =>
+{
+    options.UseApplicationNamespace("MyApp"); // required by TickerQ 11 once the scheduler is enabled
+    options.AddOperationalStore<TimeTickerEntity, CronTickerEntity>(ef =>
+        ef.UseTickerQDbContext<TickerQDbContext>(db => db.UseSqlite("Data Source=tickerq.db")));
+});
+var app = builder.Build();
+app.UseTickerQ();
+```
+
+- **Licensing - tell the user:** TickerQ 10.5+ is source-available (not MIT) and TickerQ 11 executes no jobs
+  without a license certificate (free Community license under US$5M revenue; https://license.tickerq.net).
+  Without one, scheduled commands are stored but never fire. The `net11.0` package uses TickerQ 11, `net10.0` 10.5.
+- Scheduled commands are serialized with `ISerializer` - list them in the `[ShinyJsonContext]`.
+- Only one `ICommandScheduler` can be registered.
+
 ## Best Practices
 
 1. **Use records for contracts** - Immutable, value equality
@@ -799,4 +879,5 @@ dotnet add package Shiny.Mediator.Caching.MicrosoftMemoryCache # Caching
 dotnet add package Shiny.Mediator.AppSupport                   # Offline
 dotnet add package Microsoft.Extensions.AI                     # AI Tools
 dotnet add package Shiny.Mediator.AppFunctions                 # Siri / Shortcuts / Gemini (App Functions)
+dotnet add package Shiny.Mediator.TickerQ                      # Durable command scheduling (TickerQ - licensed)
 ```

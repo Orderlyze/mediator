@@ -268,8 +268,7 @@ public class OpenApiModelGenerator(MediatorHttpItemConfig config, SourceProducti
         if (values.All(x => x!.GetValueKind() == System.Text.Json.JsonValueKind.String))
             return true;
 
-        // integral values beyond int make a long-backed enum
-        return values.All(x => TryGetEnumLong(x!, out _));
+        return values.All(x => TryGetEnumNumber(x!, out _));
     }
 
 
@@ -280,8 +279,8 @@ public class OpenApiModelGenerator(MediatorHttpItemConfig config, SourceProducti
     }
 
 
-    // YAML documents surface numbers as decimal-backed JsonValues, so GetValue<long>() throws - parse the raw json instead
-    static bool TryGetEnumLong(System.Text.Json.Nodes.JsonNode node, out long value)
+    // YAML documents surface numbers as decimal-backed JsonValues, so GetValue<int>() throws - parse the raw json instead
+    static bool TryGetEnumNumber(System.Text.Json.Nodes.JsonNode node, out long value)
     {
         value = 0;
         if (node.GetValueKind() != System.Text.Json.JsonValueKind.Number)
@@ -290,6 +289,7 @@ public class OpenApiModelGenerator(MediatorHttpItemConfig config, SourceProducti
         if (!Decimal.TryParse(node.ToJsonString(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var d))
             return false;
 
+        // values outside the int range widen the enum to long
         if (d != Decimal.Truncate(d) || d < Int64.MinValue || d > Int64.MaxValue)
             return false;
 
@@ -309,6 +309,81 @@ public class OpenApiModelGenerator(MediatorHttpItemConfig config, SourceProducti
            schema.AnyOf?.Any(x => x.Type == JsonSchemaType.Null) == true;
 
 
+    static List<long> GetNumericEnumValues(IOpenApiSchema schema)
+    {
+        var values = new List<long>();
+        foreach (var ev in schema.Enum!.Where(x => x != null))
+        {
+            TryGetEnumNumber(ev!, out var value);
+            values.Add(value);
+        }
+        return values;
+    }
+
+
+    // Value{n} / ValueMinus{n}, or - with UseEnumNames - the names from x-enumNames (NSwag) / x-enum-varnames (AutoRest)
+    // when the extension lines up one-to-one with the values
+    List<string> GetNumericEnumMemberNames(IOpenApiSchema schema, List<long> values)
+    {
+        var names = config.UseEnumNames
+            ? GetExtensionStrings(schema, "x-enumNames") ?? GetExtensionStrings(schema, "x-enum-varnames")
+            : null;
+
+        if (names == null || names.Count != values.Count)
+        {
+            return values
+                .Select(x => x < 0
+                    ? "ValueMinus" + (-(decimal)x).ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    : "Value" + x.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                .ToList();
+        }
+
+        var used = new HashSet<string>();
+        var result = new List<string>();
+        foreach (var name in names)
+        {
+            var memberName = name.Pascalize().ToSafeIdentifier();
+            if (SyntaxFacts.GetKeywordKind(memberName) != SyntaxKind.None)
+                memberName = "_" + memberName;
+
+            var baseName = memberName;
+            var i = 2;
+            while (!used.Add(memberName))
+                memberName = baseName + i++;
+
+            result.Add(memberName);
+        }
+        return result;
+    }
+
+
+    static List<string>? GetExtensionStrings(IOpenApiSchema schema, string name)
+    {
+        if (schema.Extensions == null || !schema.Extensions.TryGetValue(name, out var extension))
+            return null;
+
+        if (extension is not JsonNodeExtension { Node: System.Text.Json.Nodes.JsonArray array })
+            return null;
+
+        var list = new List<string>();
+        foreach (var item in array)
+        {
+            if (item is not System.Text.Json.Nodes.JsonValue value || value.GetValueKind() != System.Text.Json.JsonValueKind.String)
+                return null;
+
+            list.Add(value.GetValue<string>());
+        }
+        return list;
+    }
+
+
+    static bool GetExtensionBoolean(IOpenApiSchema schema, string name)
+        => schema.Extensions != null
+           && schema.Extensions.TryGetValue(name, out var extension)
+           && extension is JsonNodeExtension { Node: System.Text.Json.Nodes.JsonValue value }
+           && value.GetValueKind() == System.Text.Json.JsonValueKind.True;
+
+
     void GenerateEnum(string enumName, IOpenApiSchema schema)
     {
         var sb = new StringBuilder();
@@ -325,7 +400,6 @@ public class OpenApiModelGenerator(MediatorHttpItemConfig config, SourceProducti
 
         // wire value → member, for the {Enum}Json helper below
         var wireNames = new List<(string Member, string Wire)>();
-        var underlyingType = "int";
 
         // OmitEnumConverterAttributes: the generated converters and the resolver don't need the attribute, and NativeAOT
         // would keep its converter - System.Text.Json's generic machinery - for every enum
@@ -342,16 +416,20 @@ public class OpenApiModelGenerator(MediatorHttpItemConfig config, SourceProducti
             // instead of the string-by-default handling used for hand-written contracts.
             if (withAttribute)
                 sb.AppendLine($"[global::System.Text.Json.Serialization.JsonConverter(typeof(global::System.Text.Json.Serialization.JsonNumberEnumConverter<global::{config.Namespace}.{enumName}>))]");
-            if (GetExtensionBoolean(schema, "x-enumFlags"))
+            if (config.UseEnumNames && GetExtensionBoolean(schema, "x-enumFlags"))
                 sb.AppendLine("[global::System.Flags]");
         }
 
+        var numericValues = isStringEnum ? new List<long>() : GetNumericEnumValues(schema);
+        var underlyingType = numericValues.Any(x => x < Int32.MinValue || x > Int32.MaxValue) ? "long" : "int";
+        var underlying = underlyingType == "long" ? " : long" : String.Empty;
+
         sb.AppendLine(Constants.GeneratedCodeAttributeString);
+        sb.AppendLine($"{accessor} enum {enumName}{underlying}");
+        sb.AppendLine("{");
 
         if (isStringEnum)
         {
-            sb.AppendLine($"{accessor} enum {enumName}");
-            sb.AppendLine("{");
             var memberNames = new HashSet<string>();
             foreach (var ev in schema.Enum!)
             {
@@ -383,33 +461,9 @@ public class OpenApiModelGenerator(MediatorHttpItemConfig config, SourceProducti
         }
         else
         {
-            var values = schema.Enum!
-                .Where(ev => ev != null)
-                .Select(ev => TryGetEnumLong(ev!, out var v) ? v : 0L)
-                .ToList();
-
-            // Member names come from the NSwag/AutoRest conventions (x-enumNames, x-enum-varnames)
-            // when the document carries them and they line up with the values; otherwise Value{n}.
-            var names = GetExtensionStrings(schema, "x-enumNames") ?? GetExtensionStrings(schema, "x-enum-varnames");
-            if (names == null || names.Count != values.Count)
-                names = values.Select(v => v < 0
-                    ? "ValueMinus" + (-v).ToString(System.Globalization.CultureInfo.InvariantCulture)
-                    : "Value" + v.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToList();
-
-            if (values.Any(v => v < Int32.MinValue || v > Int32.MaxValue))
-                underlyingType = "long";
-            sb.AppendLine($"{accessor} enum {enumName}{(underlyingType == "long" ? " : long" : String.Empty)}");
-            sb.AppendLine("{");
-
-            var used = new HashSet<string>();
-            for (var i = 0; i < values.Count; i++)
-            {
-                var memberName = names[i].ToSafeIdentifier();
-                while (!used.Add(memberName))
-                    memberName += "_";
-
-                sb.AppendLine($"    {memberName} = {values[i].ToString(System.Globalization.CultureInfo.InvariantCulture)},");
-            }
+            var memberNames = GetNumericEnumMemberNames(schema, numericValues);
+            for (var i = 0; i < numericValues.Count; i++)
+                sb.AppendLine($"    {memberNames[i]} = {numericValues[i].ToString(System.Globalization.CultureInfo.InvariantCulture)},");
         }
 
         sb.AppendLine("}");
@@ -590,32 +644,6 @@ public class OpenApiModelGenerator(MediatorHttpItemConfig config, SourceProducti
     }
     
 
-    static List<string>? GetExtensionStrings(IOpenApiSchema schema, string name)
-    {
-        if (schema.Extensions == null || !schema.Extensions.TryGetValue(name, out var extension))
-            return null;
-
-        if (extension is JsonNodeExtension { Node: System.Text.Json.Nodes.JsonArray array })
-        {
-            var list = new List<string>();
-            foreach (var item in array)
-            {
-                if (item is not System.Text.Json.Nodes.JsonValue value || value.GetValueKind() != System.Text.Json.JsonValueKind.String)
-                    return null;
-
-                list.Add(value.GetValue<string>());
-            }
-            return list;
-        }
-
-        return null;
-    }
-
-    static bool GetExtensionBoolean(IOpenApiSchema schema, string name)
-        => schema.Extensions != null
-           && schema.Extensions.TryGetValue(name, out var extension)
-           && extension is JsonNodeExtension { Node: System.Text.Json.Nodes.JsonValue value }
-           && value.GetValueKind() == System.Text.Json.JsonValueKind.True;
 
     void GenerateClass(string className, IOpenApiSchema schema, string? componentName = null)
     {
@@ -727,7 +755,7 @@ public class OpenApiModelGenerator(MediatorHttpItemConfig config, SourceProducti
                 if (typeName != null)
                 {
                     var isRequired = required.Contains(property.Key);
-                    var typeIncludesNull = propSchema.Type?.HasFlag(JsonSchemaType.Null) ?? false;
+                    var typeIncludesNull = OpenApiCompat.IsNullable(propSchema);
                     var isValueType = IsValueType(typeName);
                     
                     // Value types are only nullable if schema explicitly includes null
@@ -737,6 +765,9 @@ public class OpenApiModelGenerator(MediatorHttpItemConfig config, SourceProducti
                         : (!isRequired || typeIncludesNull);
                     var nullableSuffix = isNullable ? "?" : String.Empty;
                     
+                    if (propSchema.Deprecated)
+                        sb.AppendLine("    [global::System.Obsolete(\"This property is deprecated in the OpenAPI document\")]");
+
                     sb.AppendLine($"    [global::System.Text.Json.Serialization.JsonPropertyName(\"{property.Key}\")]");
                     // required: must be present when reading (generated converter + reflection)
                     // (only inside discriminated hierarchies and for properties holding one, so a
@@ -840,17 +871,27 @@ public class OpenApiModelGenerator(MediatorHttpItemConfig config, SourceProducti
             sb.AppendLine($"            case \"{Escape(variant.Key)}\":");
             sb.AppendLine($"                return Deserialize<{VariantType(variant.Value)}>(ref reader, options);");
         }
-        sb.AppendLine("            case null:");
-        sb.AppendLine($"                throw new JsonException(\"Missing '{tagName}' discriminator for {className}\");");
-        sb.AppendLine("            default:");
-        if (config.IgnoreUnknownValues)
+        if (info.DefaultVariant != null)
+        {
+            // OpenAPI 3.2 discriminator.defaultMapping - missing or unmapped values fall back to this variant
+            sb.AppendLine("            default:");
+            sb.AppendLine($"                return Deserialize<{VariantType(info.DefaultVariant)}>(ref reader, options);");
+        }
+        else
+        {
+            sb.AppendLine("            case null:");
+            sb.AppendLine($"                throw new JsonException(\"Missing '{tagName}' discriminator for {className}\");");
+            sb.AppendLine("            default:");
+        }
+
+        if (info.DefaultVariant == null && config.IgnoreUnknownValues)
         {
             // a variant of a newer server reads as null instead of failing the response (a list keeps the null element)
             sb.AppendLine("                // IgnoreUnknownValues: a variant this document does not declare reads as null");
             sb.AppendLine("                reader.Skip();");
             sb.AppendLine("                return null;");
         }
-        else
+        else if (info.DefaultVariant == null)
         {
             sb.AppendLine($"                throw new JsonException($\"Unknown '{tagName}' discriminator '{{discriminator}}' for {className}\");");
         }
@@ -982,6 +1023,10 @@ public class OpenApiModelGenerator(MediatorHttpItemConfig config, SourceProducti
         {
             type = GetNumberType(schema.Format);
         }
+        else if (OpenApiCompat.IsMixedTypeWithString(schema))
+        {
+            type = "string";
+        }
         else if (schema.Type != null)
         {
             if (schema.Type.Value.HasFlag(JsonSchemaType.Integer))
@@ -1070,7 +1115,7 @@ public class OpenApiModelGenerator(MediatorHttpItemConfig config, SourceProducti
             "date" => "global::System.DateOnly",
             "time" => "global::System.TimeOnly",
             "date-span" => "global::System.TimeSpan",
-            "binary" or "byte" => "byte[]",
+            "byte" or "binary" => "byte[]",
             _ => "string"
         };
     }

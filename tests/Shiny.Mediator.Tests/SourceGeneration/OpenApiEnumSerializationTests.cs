@@ -6,7 +6,7 @@ namespace Shiny.Mediator.Tests.SourceGeneration;
 
 
 /// <summary>
-/// Numeric OpenAPI enums keep their names (x-enumNames), flags (x-enumFlags) and travel as numbers
+/// enums.json is compiled with UseEnumNames="true": numeric OpenAPI enums keep their names (x-enumNames), flags (x-enumFlags) and travel as numbers
 /// on the wire through both the reflection path and the generated per-type converters; decimal
 /// formats map to System.Decimal. The generated converters read and write enum members through each
 /// enum's {Enum}Json helper, not through System.Text.Json metadata for the enum.
@@ -37,12 +37,42 @@ public class OpenApiEnumSerializationTests
         Enum.GetNames<EnumsApi.OrderStatus>().ShouldBe(["Open", "Closed", "Voided"]);
         typeof(EnumsApi.StaffRight).IsDefined(typeof(FlagsAttribute), false).ShouldBeTrue();
         (EnumsApi.StaffRight.Sell | EnumsApi.StaffRight.Cashbook).ShouldBe((EnumsApi.StaffRight)5);
+        // no extension, or one that doesn't line up with the values, keeps Value{n}
         Enum.GetNames<EnumsApi.Priority>().ShouldBe(["Value10", "Value20"]);
+        Enum.GetNames<EnumsApi.Mismatched>().ShouldBe(["Value1", "Value2"]);
+        typeof(EnumsApi.OrderStatus).IsDefined(typeof(FlagsAttribute), false).ShouldBeFalse();
         Enum.GetUnderlyingType(typeof(EnumsApi.BigCode)).ShouldBe(typeof(long));
         ((long)EnumsApi.BigCode.Big).ShouldBe(5000000000L);
         typeof(EnumsApi.OrderData).GetProperty("TotalGross")!.PropertyType.ShouldBe(typeof(decimal));
         typeof(EnumsApi.OrderData).GetProperty("DiscountRate")!.PropertyType.ShouldBe(typeof(decimal?));
         typeof(EnumsApi.OrderData).GetProperty("Ratio")!.PropertyType.ShouldBe(typeof(double));
+        typeof(EnumsApi.OrderData).GetProperty("Thumbnail")!.PropertyType.ShouldBe(typeof(byte[]));
+        typeof(EnumsApi.OrderData).GetProperty("Attachment")!.PropertyType.ShouldBe(typeof(byte[]));
+        typeof(EnumsApi.GetOrderHttpRequest).GetProperty("MinTotal")!.PropertyType.ShouldBe(typeof(decimal?));
+    }
+
+    [Fact]
+    public void Enum_Outside_Int_Range_Is_Long()
+    {
+        Enum.GetUnderlyingType(typeof(EnumsApi.WideCode)).ShouldBe(typeof(long));
+        ((long)EnumsApi.WideCode.Value5000000000).ShouldBe(5_000_000_000L);
+        Enum.GetUnderlyingType(typeof(EnumsApi.OrderStatus)).ShouldBe(typeof(int));
+    }
+
+    [Fact]
+    public void Byte_Arrays_And_Wide_Enums_Roundtrip()
+    {
+        foreach (var options in new[] { GeneratedOnly(), JsonSerializerOptions.Default })
+        {
+            var read = JsonSerializer.Deserialize<EnumsApi.OrderData>("""{"status":2,"wide":5000000000,"thumbnail":"AQID","attachment":"BAUG"}""", options)!;
+            read.Wide.ShouldBe(EnumsApi.WideCode.Value5000000000);
+            read.Thumbnail.ShouldBe(new byte[] { 1, 2, 3 });
+            read.Attachment.ShouldBe(new byte[] { 4, 5, 6 });
+
+            var json = JsonSerializer.Serialize(read, options);
+            json.ShouldContain("\"wide\":5000000000");
+            json.ShouldContain("\"thumbnail\":\"AQID\"");
+        }
     }
 
     [Fact]

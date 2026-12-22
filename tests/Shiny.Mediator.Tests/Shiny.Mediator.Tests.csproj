@@ -84,6 +84,7 @@
                       Namespace="EnumsApi"
                       ContractPostfix="HttpRequest"
                       GenerateJsonConverters="true"
+                      UseEnumNames="true"
                       Visible="false"/>
         <!--the same enums with LenientEnums: names and numbers read by the helpers themselves (a copy, files are keyed by path)-->
         <MediatorHttp Include="$(IntermediateOutputPath)lenient\enums.json"
@@ -91,6 +92,7 @@
                       ContractPostfix="HttpRequest"
                       GenerateJsonConverters="true"
                       LenientEnums="true"
+                      UseEnumNames="true"
                       Visible="false"/>
         <!--the lenient enums once more without their [JsonConverter] attributes: only the helpers and the resolver read them-->
         <MediatorHttp Include="$(IntermediateOutputPath)plain\enums.json"
@@ -99,6 +101,7 @@
                       GenerateJsonConverters="true"
                       LenientEnums="true"
                       OmitEnumConverterAttributes="true"
+                      UseEnumNames="true"
                       Visible="false"/>
         <!--IgnoreUnknownValues: values of a newer server read as absent - as the POS client uses it (lenient, no enum attributes)...-->
         <MediatorHttp Include="SourceGeneration\unknown-values.json"
@@ -108,6 +111,7 @@
                       LenientEnums="true"
                       OmitEnumConverterAttributes="true"
                       IgnoreUnknownValues="true"
+                      UseEnumNames="true"
                       Visible="false"/>
         <!--...without LenientEnums, and the same document without the option (unknown values still fail)-->
         <MediatorHttp Include="$(IntermediateOutputPath)unknown-strict\unknown-values.json"
@@ -115,12 +119,14 @@
                       ContractPostfix="HttpRequest"
                       GenerateJsonConverters="true"
                       IgnoreUnknownValues="true"
+                      UseEnumNames="true"
                       Visible="false"/>
         <MediatorHttp Include="$(IntermediateOutputPath)unknown-off\unknown-values.json"
                       Namespace="UnknownValuesOffApi"
                       ContractPostfix="HttpRequest"
                       GenerateJsonConverters="true"
                       LenientEnums="true"
+                      UseEnumNames="true"
                       Visible="false"/>
         <!--UsedCollectionsOnly: List<T>/T[] of a model only where generated code reaches them (a copy wires the default)-->
         <MediatorHttp Include="SourceGeneration\used-collections.json"
@@ -143,6 +149,12 @@
         <!--generated requests dispatched by the generated executor (GeneratedHttpRequestExecutorTests)-->
         <MediatorHttp Include="SourceGeneration\executor.json"
                       Namespace="ExecutorApi"
+                      ContractPostfix="HttpRequest"
+                      GenerateJsonConverters="true"
+                      Visible="false"/>
+        <!--OpenAPI 3.2: server-sent event streams (itemSchema), discriminator defaultMapping, deprecated -> [Obsolete] (OpenApi32Tests)-->
+        <MediatorHttp Include="SourceGeneration\openapi32.json"
+                      Namespace="OpenApi32"
                       ContractPostfix="HttpRequest"
                       GenerateJsonConverters="true"
                       Visible="false"/>

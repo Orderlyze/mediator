@@ -86,6 +86,7 @@ public class OpenApiHttpClientSourceGeneratorTests(ITestOutputHelper output)
     [InlineData("./SourceGeneration/enums.json")]
     // Raw bodies and raw responses (format: binary) — Stream contracts, HttpResponseMessage results.
     [InlineData("./SourceGeneration/binary.json")]
+    [InlineData("./SourceGeneration/openapi32.json")]
     public Task TestApis_Generation(string filePath)
     {
         var content = File.ReadAllText(filePath);
@@ -102,6 +103,8 @@ public class OpenApiHttpClientSourceGeneratorTests(ITestOutputHelper output)
             ["build_metadata.AdditionalFiles.SourceItemGroup"] = "MediatorHttp",
             ["build_metadata.AdditionalFiles.Namespace"] = "TestApi"
         };
+        if (filePath.EndsWith("/enums.json"))
+            buildProps["build_metadata.AdditionalFiles.UseEnumNames"] = "true";
 
         var result = RunGenerator(additionalFiles, buildProps);
         return Verify(result).UseParameters(filePath);
@@ -125,7 +128,8 @@ public class OpenApiHttpClientSourceGeneratorTests(ITestOutputHelper output)
             ["build_metadata.AdditionalFiles.GenerateJsonConverters"] = "true",
             ["build_metadata.AdditionalFiles.LenientEnums"] = "true",
             ["build_metadata.AdditionalFiles.OmitEnumConverterAttributes"] = "true",
-            ["build_metadata.AdditionalFiles.IgnoreUnknownValues"] = "true"
+            ["build_metadata.AdditionalFiles.IgnoreUnknownValues"] = "true",
+            ["build_metadata.AdditionalFiles.UseEnumNames"] = "true"
         };
 
         return Verify(RunGenerator(additionalFiles, buildProps));
@@ -590,15 +594,10 @@ public class OpenApiHttpClientSourceGeneratorTests(ITestOutputHelper output)
             .Select(s => s.SourceText.ToString())
             .Single(s => s.Contains("/receipts") && s.Contains("HandleRequest<"));
 
-        // dates: round-trip ISO 8601 instead of the device culture ("04.09.2026 21:46:57 +00:00")
-        Assert.Contains("global::System.String.Format(global::System.Globalization.CultureInfo.InvariantCulture, \"{0:O}\", request.At)", handler);
-        Assert.Contains("global::System.String.Format(global::System.Globalization.CultureInfo.InvariantCulture, \"{0:yyyy-MM-dd}\", request.Day)", handler);
-        // numbers with the invariant culture, strings as they are — everything URL-encoded
-        Assert.Contains("global::System.Convert.ToString(request.Take, global::System.Globalization.CultureInfo.InvariantCulture)", handler);
-        Assert.Contains("\"q=\" + global::System.Uri.EscapeDataString(request.Q)", handler);
-        // arrays repeat the parameter
-        Assert.Contains("foreach (var itemTags in request.Tags)", handler);
-        Assert.Contains("\"tags=\" + global::System.Uri.EscapeDataString(itemTags)", handler);
+        // formatted at runtime by HttpParameterFormatter (HttpParameterFormatterTests): invariant culture, ISO 8601
+        // dates, URL-encoded, a collection repeats the parameter
+        foreach (var (name, property) in new[] { ("at", "At"), ("day", "Day"), ("take", "Take"), ("q", "Q"), ("tags", "Tags") })
+            Assert.Contains($"HttpParameterFormatter.AppendQuery(route, \"{name}\", request.{property});", handler);
         // the old, culture-dependent interpolation is gone
         Assert.DoesNotContain("={request.", handler);
     }
@@ -673,6 +672,247 @@ public class OpenApiHttpClientSourceGeneratorTests(ITestOutputHelper output)
         message.ShouldContain("[global::System.Text.Json.Serialization.JsonStringEnumMemberName(\"Too Many Requests\")]");
         message.ShouldContain("TooManyRequests,");
         message.ShouldContain("    OK,");
+    }
+
+
+    [Fact(DisplayName = "OpenAPI - x-enumNames / x-enumFlags are ignored unless UseEnumNames is set")]
+    public void Enum_Names_Are_Opt_In()
+    {
+        var openApi = """
+        openapi: 3.0.1
+        info:
+          title: Test API
+          version: '1.0'
+        paths: {}
+        components:
+          schemas:
+            OrderStatus:
+              type: integer
+              enum: [1, 2]
+              x-enumNames: [Open, Closed]
+              x-enumFlags: true
+        """;
+
+        string Generate(bool useEnumNames)
+        {
+            var buildProps = new Dictionary<string, string>
+            {
+                ["build_metadata.AdditionalFiles.SourceItemGroup"] = "MediatorHttp",
+                ["build_metadata.AdditionalFiles.Namespace"] = "TestApi",
+                ["build_property.RootNamespace"] = "UnitTests",
+                ["build_property.AssemblyName"] = "UnitTests"
+            };
+            if (useEnumNames)
+                buildProps["build_metadata.AdditionalFiles.UseEnumNames"] = "true";
+
+            var result = RunGenerator([new MockAdditionalText("names.yaml", openApi)], buildProps);
+            result.Diagnostics.Where(x => x.Severity == DiagnosticSeverity.Error).ShouldBeEmpty();
+            return result.GeneratedSources.Single(x => x.HintName.Contains("OrderStatus")).SourceText.ToString();
+        }
+
+        var off = Generate(false);
+        off.ShouldContain("Value1 = 1,");
+        off.ShouldNotContain("[global::System.Flags]");
+
+        var on = Generate(true);
+        on.ShouldContain("Open = 1,");
+        on.ShouldContain("Closed = 2,");
+        on.ShouldContain("[global::System.Flags]");
+    }
+
+
+    [Fact(DisplayName = "OpenAPI - numeric enum parameters are sent as their value, string enums by name")]
+    public void Enum_Parameters_Formatting()
+    {
+        var openApi = """
+        openapi: 3.0.1
+        info:
+          title: Test API
+          version: '1.0'
+        paths:
+          /items/{status}:
+            get:
+              operationId: getItems
+              parameters:
+                - name: status
+                  in: path
+                  required: true
+                  schema:
+                    $ref: '#/components/schemas/Status'
+                - name: statuses
+                  in: query
+                  schema:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Status'
+                - name: colour
+                  in: query
+                  schema:
+                    $ref: '#/components/schemas/Colour'
+                - name: X-Status
+                  in: header
+                  schema:
+                    $ref: '#/components/schemas/Status'
+              responses:
+                '200':
+                  description: OK
+                  content:
+                    application/json:
+                      schema:
+                        type: string
+        components:
+          schemas:
+            Status:
+              type: integer
+              enum: [0, 1, 2]
+            Colour:
+              type: string
+              enum: [red, green]
+        """;
+
+        var additionalFiles = new AdditionalText[] { new MockAdditionalText("enumparams.yaml", openApi) };
+        var buildProps = new Dictionary<string, string>
+        {
+            ["build_metadata.AdditionalFiles.SourceItemGroup"] = "MediatorHttp",
+            ["build_metadata.AdditionalFiles.Namespace"] = "TestApi",
+            ["build_property.RootNamespace"] = "UnitTests",
+            ["build_property.AssemblyName"] = "UnitTests"
+        };
+
+        var result = RunGenerator(additionalFiles, buildProps);
+        result.Diagnostics.Where(x => x.Severity == DiagnosticSeverity.Error).ShouldBeEmpty();
+
+        var handler = result.GeneratedSources.Single(x => x.HintName.Contains("GetItemsHttpRequestHandler")).SourceText.ToString();
+        handler.ShouldContain("FormatPath(request.Status, true)");
+        handler.ShouldContain("AppendQuery(route, \"statuses\", request.Statuses, true)");
+        handler.ShouldContain("AppendQuery(route, \"colour\", request.Colour);");
+        handler.ShouldContain("AddHeader(httpRequest, \"X-Status\", request.XStatus, true)");
+    }
+
+
+    [Fact(DisplayName = "OpenAPI - type-less nullable (nullable + allOf $ref) stays nullable and mixed oneOf stays string (YAML)")]
+    public void TypeLess_Nullable_And_Mixed_OneOf_Yaml()
+    {
+        // Microsoft.OpenApi 3.9+ drops `nullable: true` when the schema has no `type` (OpenAPI.NET #2967)
+        // and folds a oneOf of plain types into one multi-flag type - OpenApiCompat keeps the old output
+        var openApi = """
+        openapi: 3.0.1
+        info:
+          title: Test API
+          version: '1.0'
+        paths:
+          /items:
+            get:
+              operationId: getItems
+              responses:
+                '200':
+                  description: OK
+                  content:
+                    application/json:
+                      schema:
+                        $ref: '#/components/schemas/Item'
+        components:
+          schemas:
+            State:
+              type: string
+              enum: [ON, OFF]
+            Price:
+              type: object
+              properties:
+                amount:
+                  type: number
+            Item:
+              type: object
+              required: [state, price, flowState, plainState, value]
+              properties:
+                state:
+                  nullable: true # block style, with a comment
+                  allOf:
+                    - $ref: '#/components/schemas/State'
+                price:
+                  # a sequence item that starts with nullable - the tag must line up with its siblings
+                  oneOf:
+                    - nullable: true
+                      allOf:
+                        - $ref: '#/components/schemas/Price'
+                flowState: { nullable: true, allOf: [ { $ref: '#/components/schemas/State' } ] }
+                plainState:
+                  allOf:
+                    - $ref: '#/components/schemas/State'
+                value:
+                  oneOf:
+                    - type: string
+                    - type: number
+                    - type: object
+        """.ReplaceLineEndings("\r\n");
+
+        var item = GenerateItem(new MockAdditionalText("nullable.yaml", openApi));
+        item.ShouldContain("public global::TestApi.State? State");
+        item.ShouldContain("public global::TestApi.Price Price");
+        item.ShouldContain("public global::TestApi.State? FlowState");
+        item.ShouldContain("public global::TestApi.State PlainState");
+        item.ShouldContain("public string Value");
+    }
+
+
+    [Fact(DisplayName = "OpenAPI - type-less nullable (nullable + allOf $ref) stays nullable (JSON)")]
+    public void TypeLess_Nullable_Json()
+    {
+        var openApi = """
+        {
+          "openapi": "3.0.1",
+          "info": { "title": "Test API", "version": "1.0" },
+          "paths": {
+            "/items": {
+              "get": {
+                "operationId": "getItems",
+                "responses": {
+                  "200": {
+                    "description": "OK",
+                    "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Item" } } }
+                  }
+                }
+              }
+            }
+          },
+          "components": {
+            "schemas": {
+              "State": { "type": "string", "enum": [ "ON", "OFF" ] },
+              "Item": {
+                "type": "object",
+                "required": [ "state", "plainState" ],
+                "properties": {
+                  "state": { "nullable": true, "allOf": [ { "$ref": "#/components/schemas/State" } ] },
+                  "plainState": { "allOf": [ { "$ref": "#/components/schemas/State" } ] }
+                }
+              }
+            }
+          }
+        }
+        """;
+
+        var item = GenerateItem(new MockAdditionalText("nullable.json", openApi));
+        item.ShouldContain("public global::TestApi.State? State");
+        item.ShouldContain("public global::TestApi.State PlainState");
+    }
+
+
+    static string GenerateItem(AdditionalText file)
+    {
+        var buildProps = new Dictionary<string, string>
+        {
+            ["build_metadata.AdditionalFiles.SourceItemGroup"] = "MediatorHttp",
+            ["build_metadata.AdditionalFiles.Namespace"] = "TestApi",
+            ["build_property.RootNamespace"] = "UnitTests",
+            ["build_property.AssemblyName"] = "UnitTests"
+        };
+        var result = RunGenerator([file], buildProps);
+        result.Diagnostics.ShouldBeEmpty();
+
+        return result.GeneratedSources
+            .Single(x => x.HintName.Contains("Item.") && !x.HintName.Contains("Converter"))
+            .SourceText
+            .ToString();
     }
 
 

@@ -6,7 +6,9 @@
       "get": {
         "operationId": "getOrder",
         "parameters": [
-          { "name": "orderId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
+          { "name": "orderId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "minTotal", "in": "query", "schema": { "type": "number", "format": "decimal" } },
+          { "name": "status", "in": "query", "schema": { "$ref": "#/components/schemas/OrderStatus" } }
         ],
         "responses": {
           "200": {
@@ -58,6 +60,15 @@
         "enum": [1, 5000000000],
         "x-enumNames": ["Small", "Big"]
       },
+      "Mismatched": {
+        "type": "integer",
+        "enum": [1, 2],
+        "x-enumNames": ["OnlyOne"]
+      },
+      "WideCode": {
+        "type": "integer",
+        "enum": [1, 5000000000]
+      },
       "OrderData": {
         "type": "object",
         "required": ["status"],
@@ -72,6 +83,9 @@
           "returnState": { "$ref": "#/components/schemas/ReturnState" },
           "states": { "type": "array", "items": { "$ref": "#/components/schemas/ReturnState" } },
           "code": { "$ref": "#/components/schemas/BigCode" },
+          "wide": { "$ref": "#/components/schemas/WideCode" },
+          "thumbnail": { "type": "string", "format": "byte" },
+          "attachment": { "type": "string", "format": "binary" },
           "channel": { "type": "string", "enum": ["dineIn", "takeAway"] }
         }
       }

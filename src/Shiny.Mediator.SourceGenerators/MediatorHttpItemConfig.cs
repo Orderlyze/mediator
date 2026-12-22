@@ -47,4 +47,7 @@ public class MediatorHttpItemConfig
     /// these operations, these schemas and the schemas they reach are generated. Null generates the whole document.
     /// </summary>
     public string? Operations { get; set; }
+
+    /// <summary>Name numeric enum members from x-enumNames / x-enum-varnames and add [Flags] for x-enumFlags.</summary>
+    public bool UseEnumNames { get; set; }
 }

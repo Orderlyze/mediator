@@ -33,7 +33,6 @@ dotnet add package Shiny.Mediator.AppSupport    # Offline, replay, user notifica
 | `Shiny.Mediator.Uno` | Uno Platform integration (event collector, main thread, ContentDialog alerts, persistent cache) |
 | `Shiny.Mediator.Avalonia` | Avalonia integration (event collector, main thread, alerts, persistent cache) |
 | `Shiny.Mediator.AppFunctions` | Requests/commands as Siri, Shortcuts & Gemini app functions (brings Shiny.AppFunctions + its generator) |
-| `Shiny.Mediator.Prism` | Prism MVVM integration |
 | `Shiny.Mediator.AppSupport` | Offline, replay, user notifications |
 | `Shiny.Mediator.Resilience` | Polly resilience middleware |
 | `Shiny.Mediator.FluentValidation` | FluentValidation middleware |
@@ -305,10 +304,12 @@ public partial class MyHandler : IRequestHandler<MyRequest, MyResult>
 
 ### HTTP Contract Attributes (Client-Side)
 - `[Get("/route")]`, `[Post("/route")]`, `[Put("/route")]`, `[Delete("/route")]`, `[Patch("/route")]` - HTTP method and route
+- Contracts may be a `class`, `record` or `record class` (not structs). On positional records use `[property: Body]`, `[property: Query("q")]`, `[property: Header("X")]`
 - `[Query("paramName")]` - Query string parameter (property name used if no explicit name)
 - `[Header("headerName")]` - HTTP header
 - `[Body]` - Request body (only one per contract, serialized as JSON)
 - Route parameters: Properties matching `{ParamName}` in the route are interpolated automatically
+- Values are formatted by `HttpParameterFormatter` (invariant culture, ISO 8601 dates, URL-encoded route/query, collections repeat the query parameter, `JsonNumberEnumConverter` enums sent as numbers) - don't pre-encode them
 
 **Route parameter resolution:** Properties whose names match `{placeholders}` in the route string are used as path parameters. Remaining properties need `[Query]`, `[Header]`, or `[Body]` attributes.
 
@@ -392,6 +393,7 @@ Generate strongly-typed mediator contracts and handlers from OpenAPI specs via `
 | `UsedCollectionsOnly` | With `GenerateJsonConverters`: the resolver wires `List<T>`/`T[]` of a model only where generated code reaches it (member, body, response) - smaller AOT/ReadyToRun output; other model collections need their own type info | `false` |
 | `OmitEnumConverterAttributes` | With `GenerateJsonConverters`: generated enums carry no `[JsonConverter(JsonStringEnumConverter<E>/JsonNumberEnumConverter<E>)]` - the generated converters and resolver don't need it, NativeAOT would keep a converter per enum; reflection or own source-generated contexts then write string enums as numbers | `false` |
 | `IgnoreUnknownValues` | With `GenerateJsonConverters`: a value the document does not declare (a newer server) reads as absent instead of failing the response - an enum string becomes `default` for `E`, `null` for `E?` and is left out of a `List<E>` member; an unknown discriminator reads as `null`. Missing discriminators and other token types still throw; writing is unchanged | `false` |
+| `UseEnumNames` | Name numeric enum members from `x-enumNames` / `x-enum-varnames`, `[Flags]` from `x-enumFlags` | `false` |
 
 ### What Gets Generated
 - **Models** from `components/schemas` with `[JsonPropertyName]` attributes
