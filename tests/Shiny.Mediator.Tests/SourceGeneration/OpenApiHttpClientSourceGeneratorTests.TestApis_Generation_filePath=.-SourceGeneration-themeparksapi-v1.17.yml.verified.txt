@@ -3224,27 +3224,50 @@ internal sealed class HelloRequestExecutor : global::Shiny.Mediator.Infrastructu
         global::Shiny.Mediator.IMediatorContext context,
         global::Shiny.Mediator.IRequest<TResult> request,
         global::System.Threading.CancellationToken cancellationToken)
-        => IndexOf(request) switch
+    {
+        var index = IndexOf(request);
+        var task = this.Dispatch(index, request, context, cancellationToken);
+        // TResult is the declared result unless the caller asked through a covariant base (IRequest<out TResult>)
+        return task as global::System.Threading.Tasks.Task<TResult> ?? Await<TResult>(index, task);
+    }
+
+    global::System.Threading.Tasks.Task Dispatch(int index, object request, global::Shiny.Mediator.IMediatorContext context, global::System.Threading.CancellationToken cancellationToken)
+        => index switch
         {
-            0 => As<global::TestApi.DestinationsResponse, TResult>(this.Execute<global::TestApi.GetAllDestinationsHttpRequest, global::TestApi.DestinationsResponse>((global::TestApi.GetAllDestinationsHttpRequest)(object)request, context, cancellationToken)),
-            1 => As<global::TestApi.EntityData, TResult>(this.Execute<global::TestApi.GetEntityByIdHttpRequest, global::TestApi.EntityData>((global::TestApi.GetEntityByIdHttpRequest)(object)request, context, cancellationToken)),
-            2 => As<global::TestApi.EntityChildrenResponse, TResult>(this.Execute<global::TestApi.GetEntityChildrenHttpRequest, global::TestApi.EntityChildrenResponse>((global::TestApi.GetEntityChildrenHttpRequest)(object)request, context, cancellationToken)),
-            3 => As<global::TestApi.HistoryEnvelope, TResult>(this.Execute<global::TestApi.GetHistoryHttpRequest, global::TestApi.HistoryEnvelope>((global::TestApi.GetHistoryHttpRequest)(object)request, context, cancellationToken)),
-            4 => As<global::TestApi.HistoryCoverageDocument, TResult>(this.Execute<global::TestApi.GetHistoryCoverageHttpRequest, global::TestApi.HistoryCoverageDocument>((global::TestApi.GetHistoryCoverageHttpRequest)(object)request, context, cancellationToken)),
-            5 => As<global::TestApi.HistoryDailyEnvelope, TResult>(this.Execute<global::TestApi.GetHistoryDailyHttpRequest, global::TestApi.HistoryDailyEnvelope>((global::TestApi.GetHistoryDailyHttpRequest)(object)request, context, cancellationToken)),
-            6 => As<global::TestApi.EntityLiveDataResponse, TResult>(this.Execute<global::TestApi.GetEntityLiveDataHttpRequest, global::TestApi.EntityLiveDataResponse>((global::TestApi.GetEntityLiveDataHttpRequest)(object)request, context, cancellationToken)),
-            7 => As<global::TestApi.EntityScheduleResponse, TResult>(this.Execute<global::TestApi.GetEntityScheduleHttpRequest, global::TestApi.EntityScheduleResponse>((global::TestApi.GetEntityScheduleHttpRequest)(object)request, context, cancellationToken)),
-            8 => As<global::TestApi.EntityScheduleResponse, TResult>(this.Execute<global::TestApi.GetEntityScheduleYearMonthHttpRequest, global::TestApi.EntityScheduleResponse>((global::TestApi.GetEntityScheduleYearMonthHttpRequest)(object)request, context, cancellationToken)),
-            9 => As<global::TestApi.V1Me, TResult>(this.Execute<global::TestApi.GetMeHttpRequest, global::TestApi.V1Me>((global::TestApi.GetMeHttpRequest)(object)request, context, cancellationToken)),
+            0 => this.Execute<global::TestApi.GetAllDestinationsHttpRequest, global::TestApi.DestinationsResponse>((global::TestApi.GetAllDestinationsHttpRequest)request, context, cancellationToken),
+            1 => this.Execute<global::TestApi.GetEntityByIdHttpRequest, global::TestApi.EntityData>((global::TestApi.GetEntityByIdHttpRequest)request, context, cancellationToken),
+            2 => this.Execute<global::TestApi.GetEntityChildrenHttpRequest, global::TestApi.EntityChildrenResponse>((global::TestApi.GetEntityChildrenHttpRequest)request, context, cancellationToken),
+            3 => this.Execute<global::TestApi.GetHistoryHttpRequest, global::TestApi.HistoryEnvelope>((global::TestApi.GetHistoryHttpRequest)request, context, cancellationToken),
+            4 => this.Execute<global::TestApi.GetHistoryCoverageHttpRequest, global::TestApi.HistoryCoverageDocument>((global::TestApi.GetHistoryCoverageHttpRequest)request, context, cancellationToken),
+            5 => this.Execute<global::TestApi.GetHistoryDailyHttpRequest, global::TestApi.HistoryDailyEnvelope>((global::TestApi.GetHistoryDailyHttpRequest)request, context, cancellationToken),
+            6 => this.Execute<global::TestApi.GetEntityLiveDataHttpRequest, global::TestApi.EntityLiveDataResponse>((global::TestApi.GetEntityLiveDataHttpRequest)request, context, cancellationToken),
+            7 => this.Execute<global::TestApi.GetEntityScheduleHttpRequest, global::TestApi.EntityScheduleResponse>((global::TestApi.GetEntityScheduleHttpRequest)request, context, cancellationToken),
+            8 => this.Execute<global::TestApi.GetEntityScheduleYearMonthHttpRequest, global::TestApi.EntityScheduleResponse>((global::TestApi.GetEntityScheduleYearMonthHttpRequest)request, context, cancellationToken),
+            9 => this.Execute<global::TestApi.GetMeHttpRequest, global::TestApi.V1Me>((global::TestApi.GetMeHttpRequest)request, context, cancellationToken),
             _ => throw new global::System.InvalidOperationException("Unknown request type " + request.GetType().FullName)
         };
 
-    // TResult is the declared result unless the caller asked through a covariant base (IRequest<out TResult>)
-    static global::System.Threading.Tasks.Task<TResult> As<T, TResult>(global::System.Threading.Tasks.Task<T> task)
-        => (object)task is global::System.Threading.Tasks.Task<TResult> same ? same : Await<T, TResult>(task);
+    static async global::System.Threading.Tasks.Task<TResult> Await<TResult>(int index, global::System.Threading.Tasks.Task task)
+        => (TResult)await Box(index, task).ConfigureAwait(false);
 
-    static async global::System.Threading.Tasks.Task<TResult> Await<T, TResult>(global::System.Threading.Tasks.Task<T> task)
-        => (TResult)(object)await task.ConfigureAwait(false);
+    static async global::System.Threading.Tasks.Task<object> Boxed<T>(global::System.Threading.Tasks.Task task)
+        => await ((global::System.Threading.Tasks.Task<T>)task).ConfigureAwait(false);
+
+    static global::System.Threading.Tasks.Task<object> Box(int index, global::System.Threading.Tasks.Task task)
+        => index switch
+        {
+            0 => Boxed<global::TestApi.DestinationsResponse>(task),
+            1 => Boxed<global::TestApi.EntityData>(task),
+            2 => Boxed<global::TestApi.EntityChildrenResponse>(task),
+            3 => Boxed<global::TestApi.HistoryEnvelope>(task),
+            4 => Boxed<global::TestApi.HistoryCoverageDocument>(task),
+            5 => Boxed<global::TestApi.HistoryDailyEnvelope>(task),
+            6 => Boxed<global::TestApi.EntityLiveDataResponse>(task),
+            7 => Boxed<global::TestApi.EntityScheduleResponse>(task),
+            8 => Boxed<global::TestApi.EntityScheduleResponse>(task),
+            9 => Boxed<global::TestApi.V1Me>(task),
+            _ => throw new global::System.InvalidOperationException("Unknown request index")
+        };
 }
 
     }

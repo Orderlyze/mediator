@@ -799,24 +799,44 @@ internal sealed class HelloRequestExecutor : global::Shiny.Mediator.Infrastructu
         global::Shiny.Mediator.IMediatorContext context,
         global::Shiny.Mediator.IRequest<TResult> request,
         global::System.Threading.CancellationToken cancellationToken)
-        => IndexOf(request) switch
+    {
+        var index = IndexOf(request);
+        var task = this.Dispatch(index, request, context, cancellationToken);
+        // TResult is the declared result unless the caller asked through a covariant base (IRequest<out TResult>)
+        return task as global::System.Threading.Tasks.Task<TResult> ?? Await<TResult>(index, task);
+    }
+
+    global::System.Threading.Tasks.Task Dispatch(int index, object request, global::Shiny.Mediator.IMediatorContext context, global::System.Threading.CancellationToken cancellationToken)
+        => index switch
         {
-            0 => As<global::TestApi.UserInfo, TResult>(this.Execute<global::TestApi.GetUserInfoHttpRequest, global::TestApi.UserInfo>((global::TestApi.GetUserInfoHttpRequest)(object)request, context, cancellationToken)),
-            1 => As<global::TestApi.ValidateResult, TResult>(this.Execute<global::TestApi.SignUpHttpRequest, global::TestApi.ValidateResult>((global::TestApi.SignUpHttpRequest)(object)request, context, cancellationToken)),
-            2 => As<global::System.Net.Http.HttpResponseMessage, TResult>(this.Execute<global::TestApi.PushRegistrationHttpRequest, global::System.Net.Http.HttpResponseMessage>((global::TestApi.PushRegistrationHttpRequest)(object)request, context, cancellationToken)),
-            3 => As<string, TResult>(this.Execute<global::TestApi.SignInBackdoorHttpRequest, string>((global::TestApi.SignInBackdoorHttpRequest)(object)request, context, cancellationToken)),
-            4 => As<global::TestApi.AuthResult, TResult>(this.Execute<global::TestApi.RefreshAuthenticationHttpRequest, global::TestApi.AuthResult>((global::TestApi.RefreshAuthenticationHttpRequest)(object)request, context, cancellationToken)),
-            5 => As<global::TestApi.AuthResult, TResult>(this.Execute<global::TestApi.SignInHttpRequest, global::TestApi.AuthResult>((global::TestApi.SignInHttpRequest)(object)request, context, cancellationToken)),
-            6 => As<global::System.Net.Http.HttpResponseMessage, TResult>(this.Execute<global::TestApi.SignOutHttpRequest, global::System.Net.Http.HttpResponseMessage>((global::TestApi.SignOutHttpRequest)(object)request, context, cancellationToken)),
+            0 => this.Execute<global::TestApi.GetUserInfoHttpRequest, global::TestApi.UserInfo>((global::TestApi.GetUserInfoHttpRequest)request, context, cancellationToken),
+            1 => this.Execute<global::TestApi.SignUpHttpRequest, global::TestApi.ValidateResult>((global::TestApi.SignUpHttpRequest)request, context, cancellationToken),
+            2 => this.Execute<global::TestApi.PushRegistrationHttpRequest, global::System.Net.Http.HttpResponseMessage>((global::TestApi.PushRegistrationHttpRequest)request, context, cancellationToken),
+            3 => this.Execute<global::TestApi.SignInBackdoorHttpRequest, string>((global::TestApi.SignInBackdoorHttpRequest)request, context, cancellationToken),
+            4 => this.Execute<global::TestApi.RefreshAuthenticationHttpRequest, global::TestApi.AuthResult>((global::TestApi.RefreshAuthenticationHttpRequest)request, context, cancellationToken),
+            5 => this.Execute<global::TestApi.SignInHttpRequest, global::TestApi.AuthResult>((global::TestApi.SignInHttpRequest)request, context, cancellationToken),
+            6 => this.Execute<global::TestApi.SignOutHttpRequest, global::System.Net.Http.HttpResponseMessage>((global::TestApi.SignOutHttpRequest)request, context, cancellationToken),
             _ => throw new global::System.InvalidOperationException("Unknown request type " + request.GetType().FullName)
         };
 
-    // TResult is the declared result unless the caller asked through a covariant base (IRequest<out TResult>)
-    static global::System.Threading.Tasks.Task<TResult> As<T, TResult>(global::System.Threading.Tasks.Task<T> task)
-        => (object)task is global::System.Threading.Tasks.Task<TResult> same ? same : Await<T, TResult>(task);
+    static async global::System.Threading.Tasks.Task<TResult> Await<TResult>(int index, global::System.Threading.Tasks.Task task)
+        => (TResult)await Box(index, task).ConfigureAwait(false);
 
-    static async global::System.Threading.Tasks.Task<TResult> Await<T, TResult>(global::System.Threading.Tasks.Task<T> task)
-        => (TResult)(object)await task.ConfigureAwait(false);
+    static async global::System.Threading.Tasks.Task<object> Boxed<T>(global::System.Threading.Tasks.Task task)
+        => await ((global::System.Threading.Tasks.Task<T>)task).ConfigureAwait(false);
+
+    static global::System.Threading.Tasks.Task<object> Box(int index, global::System.Threading.Tasks.Task task)
+        => index switch
+        {
+            0 => Boxed<global::TestApi.UserInfo>(task),
+            1 => Boxed<global::TestApi.ValidateResult>(task),
+            2 => Boxed<global::System.Net.Http.HttpResponseMessage>(task),
+            3 => Boxed<string>(task),
+            4 => Boxed<global::TestApi.AuthResult>(task),
+            5 => Boxed<global::TestApi.AuthResult>(task),
+            6 => Boxed<global::System.Net.Http.HttpResponseMessage>(task),
+            _ => throw new global::System.InvalidOperationException("Unknown request index")
+        };
 }
 
     }
