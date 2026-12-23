@@ -83,7 +83,7 @@ public class OpenApiHttpClientSourceGeneratorTests(ITestOutputHelper output)
     [InlineData("./SourceGeneration/polymorphism-union.json")]
     [InlineData("./SourceGeneration/polymorphism-inheritance.json")]
     // Numeric enums with x-enumNames / x-enumFlags and decimal formats (NSwag conventions).
-    [InlineData("./SourceGeneration/enums.json")]
+    [InlineData("./SourceGeneration/tolerant-enums.json")]
     // Raw bodies and raw responses (format: binary) — Stream contracts, HttpResponseMessage results.
     [InlineData("./SourceGeneration/binary.json")]
     [InlineData("./SourceGeneration/openapi32.json")]
@@ -103,7 +103,7 @@ public class OpenApiHttpClientSourceGeneratorTests(ITestOutputHelper output)
             ["build_metadata.AdditionalFiles.SourceItemGroup"] = "MediatorHttp",
             ["build_metadata.AdditionalFiles.Namespace"] = "TestApi"
         };
-        if (filePath.EndsWith("/enums.json"))
+        if (filePath.EndsWith("/tolerant-enums.json"))
             buildProps["build_metadata.AdditionalFiles.UseEnumNames"] = "true";
 
         var result = RunGenerator(additionalFiles, buildProps);
@@ -126,8 +126,6 @@ public class OpenApiHttpClientSourceGeneratorTests(ITestOutputHelper output)
             ["build_metadata.AdditionalFiles.SourceItemGroup"] = "MediatorHttp",
             ["build_metadata.AdditionalFiles.Namespace"] = "TestApi",
             ["build_metadata.AdditionalFiles.GenerateJsonConverters"] = "true",
-            ["build_metadata.AdditionalFiles.LenientEnums"] = "true",
-            ["build_metadata.AdditionalFiles.OmitEnumConverterAttributes"] = "true",
             ["build_metadata.AdditionalFiles.IgnoreUnknownValues"] = "true",
             ["build_metadata.AdditionalFiles.UseEnumNames"] = "true"
         };
@@ -1096,7 +1094,7 @@ public class OpenApiHttpClientSourceGeneratorTests(ITestOutputHelper output)
         var result = RunGenerator(additionalFiles, OperationFilterProps, OperationListOptions);
         result.Diagnostics.Where(x => x.Severity == DiagnosticSeverity.Error).ShouldBeEmpty();
 
-        var unknown = result.Diagnostics.Single(x => x.Id == "SHINYMED011");
+        var unknown = result.Diagnostics.Single(x => x.Id == "SHINYMED911");
         unknown.GetMessage().ShouldContain("missingOp");
 
         var code = String.Join("\n", result.GeneratedSources.Select(x => x.SourceText.ToString()));
@@ -1197,7 +1195,7 @@ public class OpenApiHttpClientSourceGeneratorTests(ITestOutputHelper output)
 
         var result = RunGenerator(additionalFiles, OperationFilterProps, OperationListOptions);
 
-        result.Diagnostics.ShouldContain(x => x.Id == "SHINYMED010" && x.Severity == DiagnosticSeverity.Error);
+        result.Diagnostics.ShouldContain(x => x.Id == "SHINYMED910" && x.Severity == DiagnosticSeverity.Error);
         result.GeneratedSources.ShouldNotContain(x => x.SourceText.ToString().Contains("GetOrderHttpRequest"));
     }
 

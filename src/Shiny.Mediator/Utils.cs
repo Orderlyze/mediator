@@ -1,10 +1,7 @@
-using System.Collections.Concurrent;
 using System.Linq.Expressions;
 using System.Reflection;
-using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Primitives;
 
 namespace Shiny.Mediator;
 
@@ -63,18 +60,16 @@ public static class Utils
         if (config == null)
             return null;
 
-        var names = SectionNames.GetValue(config, static _ => new ModuleSectionNames()).For(config, module);
-        if (names.Count == 0)
+        var moduleCfg = config.GetSection("Mediator:" + module);
+        if (!moduleCfg.Exists())
             return null;
 
-        var moduleCfg = config.GetSection("Mediator:" + module);
         var ct = request.GetType();
         if (handler != null)
         {
             var ht = handler.GetType();
 
             var cfg = moduleCfg.GetHandlerSubSectionOrdered(
-                names,
                 $"{ct.Namespace}.{ct.Name}",
                 $"{ht.Namespace}.{ht.Name}",
                 $"{ct.Namespace}.*",
@@ -92,7 +87,7 @@ public static class Utils
     }
 
 
-    static IConfigurationSection? GetHandlerSubSectionOrdered(this IConfigurationSection section, HashSet<string> names, params string[] keys)
+    static IConfigurationSection? GetHandlerSubSectionOrdered(this IConfigurationSection section, params string[] keys)
     {
         IConfigurationSection? result = null;
         var index = 0;
@@ -100,46 +95,11 @@ public static class Utils
         while (result == null && index != keys.Length)
         {
             var nextKey = keys[index++];
-            if (!names.Contains(nextKey))
-                continue;
-
             var tmp = section.GetSection(nextKey);
             if (tmp.Exists())
                 result = tmp;
         }
         return result;
-    }
-
-
-    static readonly ConditionalWeakTable<IConfiguration, ModuleSectionNames> SectionNames = new();
-
-    /// <summary>
-    /// The names below each <c>Mediator:{module}</c> section of one configuration. <c>Exists()</c> walks every key of every provider, and
-    /// the lookup order asked it up to six times for each request (10 ms per HTTP call on WebAssembly). Only names are kept, including the
-    /// fact that there are none; values are always read from the configuration itself. A reload (source added, file or store changed)
-    /// makes the names stale. A name that never existed and is first set through the indexer does not reload and is not seen.
-    /// </summary>
-    sealed class ModuleSectionNames
-    {
-        readonly ConcurrentDictionary<string, Entry> byModule = new(StringComparer.OrdinalIgnoreCase);
-
-        public HashSet<string> For(IConfiguration config, string module)
-        {
-            if (this.byModule.TryGetValue(module, out var known) && !known.Reload.HasChanged)
-                return known.Names;
-
-            // The token comes first: a reload while the names are collected leaves an entry that is already stale.
-            var reload = config.GetReloadToken();
-            var names = config
-                .GetSection("Mediator:" + module)
-                .GetChildren()
-                .Select(x => x.Key)
-                .ToHashSet(StringComparer.OrdinalIgnoreCase);
-            this.byModule[module] = new Entry(names, reload);
-            return names;
-        }
-
-        sealed record Entry(HashSet<string> Names, IChangeToken Reload);
     }
 
 

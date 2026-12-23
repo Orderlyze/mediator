@@ -116,16 +116,16 @@ public class JsonConverterTrimSafetyTests
 
 
     [Fact]
-    public void OpenApi_Lenient_Enum_Helpers_Read_Without_Reflection()
+    public void OpenApi_Enum_Helpers_Read_Without_Reflection()
     {
-        const string path = "./SourceGeneration/enums.json";
+        const string path = "./SourceGeneration/tolerant-enums.json";
         var dummy = CSharpSyntaxTree.ParseText("namespace Dummy { public class C { } }");
         var options = new MockAnalyzerConfigOptionsProvider(new Dictionary<string, string>
         {
             ["build_metadata.AdditionalFiles.SourceItemGroup"] = "MediatorHttp",
             ["build_metadata.AdditionalFiles.Namespace"] = "TrimLenientApi",
             ["build_metadata.AdditionalFiles.GenerateJsonConverters"] = "true",
-            ["build_metadata.AdditionalFiles.LenientEnums"] = "true",
+            ["build_metadata.AdditionalFiles.IgnoreUnknownValues"] = "true",
             ["build_property.RootNamespace"] = "UnitTests",
             ["build_property.AssemblyName"] = "UnitTests"
         });

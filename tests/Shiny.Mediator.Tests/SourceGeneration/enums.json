@@ -17,20 +17,6 @@
           }
         }
       }
-    },
-    "/orders/{orderId}/status": {
-      "get": {
-        "operationId": "getOrderStatus",
-        "parameters": [
-          { "name": "orderId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/OrderStatus" } } }
-          }
-        }
-      }
     }
   },
   "components": {
@@ -50,43 +36,28 @@
         "type": "integer",
         "enum": [10, 20]
       },
-      "ReturnState": {
-        "type": "string",
-        "enum": ["open", "Too Many Requests", "class"]
-      },
-      "BigCode": {
-        "type": "integer",
-        "format": "int64",
-        "enum": [1, 5000000000],
-        "x-enumNames": ["Small", "Big"]
-      },
       "Mismatched": {
         "type": "integer",
         "enum": [1, 2],
         "x-enumNames": ["OnlyOne"]
       },
-      "WideCode": {
+      "BigCode": {
         "type": "integer",
         "enum": [1, 5000000000]
       },
       "OrderData": {
         "type": "object",
-        "required": ["status"],
         "properties": {
           "orderId": { "type": "string", "format": "uuid" },
           "status": { "$ref": "#/components/schemas/OrderStatus" },
           "rights": { "$ref": "#/components/schemas/StaffRight" },
           "priority": { "oneOf": [ { "type": "null" }, { "$ref": "#/components/schemas/Priority" } ] },
+          "code": { "$ref": "#/components/schemas/BigCode" },
           "totalGross": { "type": ["number", "string"], "format": "decimal", "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?$" },
           "discountRate": { "type": ["null", "number", "string"], "format": "decimal" },
           "ratio": { "type": "number", "format": "double" },
-          "returnState": { "$ref": "#/components/schemas/ReturnState" },
-          "states": { "type": "array", "items": { "$ref": "#/components/schemas/ReturnState" } },
-          "code": { "$ref": "#/components/schemas/BigCode" },
-          "wide": { "$ref": "#/components/schemas/WideCode" },
           "thumbnail": { "type": "string", "format": "byte" },
-          "attachment": { "type": "string", "format": "binary" },
-          "channel": { "type": "string", "enum": ["dineIn", "takeAway"] }
+          "attachment": { "type": "string", "format": "binary" }
         }
       }
     }

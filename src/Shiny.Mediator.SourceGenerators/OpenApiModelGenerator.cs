@@ -35,9 +35,11 @@ public class OpenApiModelGenerator(MediatorHttpItemConfig config, SourceProducti
     public ISet<string> ConvertedTypeNames => this.convertedTypes;
 
     /// <summary>
-    /// Map of FQN → isStringEnum for every enum the model generator emits (component enums are known
-    /// from <see cref="SetComponents"/> on, inline enums once generated). Each enum comes with a static
-    /// <c>{Enum}Json</c> helper that the per-type converters call directly, see <see cref="GetEnumJsonHelper"/>.
+    /// Map of FQN → isStringEnum for every enum the model generator has emitted. The OpenAPI
+    /// resolver emitter uses this to register enum types with the right converter
+    /// (<see cref="System.Text.Json.Serialization.JsonStringEnumConverter{T}"/> for string enums,
+    /// <see cref="System.Text.Json.Serialization.Metadata.JsonMetadataServices.GetEnumConverter{T}"/>
+    /// for numeric enums) and to wire their <c>Nullable&lt;TEnum&gt;</c> counterparts.
     /// </summary>
     public IDictionary<string, bool> EnumTypeNames => this.enumTypes;
 
@@ -52,11 +54,12 @@ public class OpenApiModelGenerator(MediatorHttpItemConfig config, SourceProducti
     readonly HashSet<string> enumsNeedingTypeInfo = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// The static <c>{Enum}Json</c> helper of a generated enum, null for any other type. Takes the type
-    /// as the models declare it: <c>global::</c>-qualified, or bare for inline enums (same namespace).
+    /// The static <c>{Enum}Json</c> helper of a generated enum (<see cref="OpenApiEnumJson"/>), null for any other type and
+    /// without <see cref="MediatorHttpItemConfig.IgnoreUnknownValues"/>. Takes the type as the models declare it:
+    /// <c>global::</c>-qualified, or bare for inline enums (same namespace).
     /// </summary>
     public string? GetEnumJsonHelper(string typeName)
-        => GetEnumName(typeName) is { } fqn ? $"global::{fqn}Json" : null;
+        => config.EnumsThroughHelpers && GetEnumName(typeName) is { } fqn ? $"global::{fqn}Json" : null;
 
     /// <summary>Scalars (string, int, Guid, DateOnly ...) generated code reads or writes through the options.</summary>
     public IReadOnlyCollection<string> ScalarTypeNames => this.scalars;
@@ -401,9 +404,9 @@ public class OpenApiModelGenerator(MediatorHttpItemConfig config, SourceProducti
         // wire value → member, for the {Enum}Json helper below
         var wireNames = new List<(string Member, string Wire)>();
 
-        // OmitEnumConverterAttributes: the generated converters and the resolver don't need the attribute, and NativeAOT
-        // would keep its converter - System.Text.Json's generic machinery - for every enum
-        var withAttribute = !(config.OmitEnumConverterAttributes && config.GenerateJsonConverters);
+        // with helpers neither the generated converters nor the resolver need the attribute, and NativeAOT would keep its
+        // converter - System.Text.Json's generic machinery - for every enum
+        var withAttribute = !config.EnumsThroughHelpers;
         if (isStringEnum)
         {
             if (withAttribute)
@@ -411,9 +414,7 @@ public class OpenApiModelGenerator(MediatorHttpItemConfig config, SourceProducti
         }
         else
         {
-            // Numeric enums travel as numbers on the wire. The attribute keeps every consumer
-            // honest — the generated per-type converters, the resolver and reflection fallback —
-            // instead of the string-by-default handling used for hand-written contracts.
+            // without a converter attribute, generated json converters treat enums as strings
             if (withAttribute)
                 sb.AppendLine($"[global::System.Text.Json.Serialization.JsonConverter(typeof(global::System.Text.Json.Serialization.JsonNumberEnumConverter<global::{config.Namespace}.{enumName}>))]");
             if (config.UseEnumNames && GetExtensionBoolean(schema, "x-enumFlags"))
@@ -468,182 +469,13 @@ public class OpenApiModelGenerator(MediatorHttpItemConfig config, SourceProducti
 
         sb.AppendLine("}");
 
-        if (config.GenerateJsonConverters)
-            AppendEnumJsonHelper(sb, enumName, isStringEnum, underlyingType, wireNames);
+        if (config.EnumsThroughHelpers)
+            OpenApiEnumJson.AppendHelper(sb, accessor, config.Namespace, enumName, underlyingType, isStringEnum ? wireNames : null);
 
         context.AddSource(GetFileName(enumName), SourceText.From(sb.ToString(), Encoding.UTF8));
     }
 
-
-    /// <summary>
-    /// Static <c>{Enum}Json</c> helper the per-type converters call for members of this enum. It reads
-    /// and writes exactly the wire format of the document — the declared strings, or integers — with
-    /// plain code. That keeps System.Text.Json's generic converter and metadata types from being
-    /// instantiated for every enum, which AOT/ReadyToRun compile separately per value type (some 100 KB
-    /// each). Any other input (another spelling, a number for a string enum) goes to the options'
-    /// own metadata for the enum when there is one (reflection, the enum's [JsonConverter], app
-    /// converters), and is a <see cref="System.Text.Json.JsonException"/> otherwise.
-    /// <para>
-    /// With <see cref="MediatorHttpItemConfig.LenientEnums"/> the helper reads those other spellings itself:
-    /// any member name in any casing (and flag combinations) through the non-generic
-    /// <see cref="System.Enum.TryParse(System.Type, string, bool, out object)"/>, for string enums also the
-    /// wire names in any casing and any integer. It never asks the options then, so no reflection and no
-    /// resolver entry is involved, and a resolver entry built on this helper cannot call back into itself.
-    /// </para>
-    /// <para>
-    /// With <see cref="MediatorHttpItemConfig.IgnoreUnknownValues"/> the helper reads through <c>TryRead</c> instead, see
-    /// <see cref="AppendTolerantEnumRead"/>.
-    /// </para>
-    /// </summary>
-    void AppendEnumJsonHelper(StringBuilder sb, string enumName, bool isStringEnum, string underlyingType, List<(string Member, string Wire)> wireNames)
-    {
-        var typeRef = $"global::{config.Namespace}.{enumName}";
-
-        sb.AppendLine();
-        sb.AppendLine("/// <summary>Reads and writes the wire values of <see cref=\"" + enumName + "\"/> for the generated JSON converters.</summary>");
-        sb.AppendLine("[global::System.ComponentModel.EditorBrowsable(global::System.ComponentModel.EditorBrowsableState.Never)]");
-        sb.AppendLine(Constants.GeneratedCodeAttributeString);
-        sb.AppendLine($"{accessor} static class {enumName}Json");
-        sb.AppendLine("{");
-        sb.AppendLine($"    public static void Write(global::System.Text.Json.Utf8JsonWriter writer, {typeRef} value)");
-        sb.AppendLine("    {");
-        if (isStringEnum)
-        {
-            sb.AppendLine("        switch (value)");
-            sb.AppendLine("        {");
-            foreach (var (member, wire) in wireNames)
-                sb.AppendLine($"            case {typeRef}.{member}: writer.WriteStringValue(\"{Escape(wire)}\"); return;");
-            sb.AppendLine("        }");
-            sb.AppendLine("        // no member: its number, as JsonStringEnumConverter writes it");
-        }
-        sb.AppendLine($"        writer.WriteNumberValue(({underlyingType})value);");
-        sb.AppendLine("    }");
-        sb.AppendLine();
-        if (config.IgnoreUnknownValues)
-        {
-            AppendTolerantEnumRead(sb, enumName, isStringEnum, underlyingType, wireNames);
-            sb.AppendLine("}");
-            return;
-        }
-        sb.AppendLine($"    public static {typeRef} Read(ref global::System.Text.Json.Utf8JsonReader reader, global::System.Text.Json.JsonSerializerOptions options)");
-        sb.AppendLine("    {");
-        var lenient = config.LenientEnums;
-        if (isStringEnum)
-        {
-            sb.AppendLine("        if (reader.TokenType == global::System.Text.Json.JsonTokenType.String)");
-            sb.AppendLine("        {");
-            foreach (var (member, wire) in wireNames)
-                sb.AppendLine($"            if (reader.ValueTextEquals(\"{Escape(wire)}\")) return {typeRef}.{member};");
-            if (lenient)
-            {
-                sb.AppendLine();
-                sb.AppendLine("            // LenientEnums: the wire names and member names in any casing");
-                sb.AppendLine("            var text = reader.GetString();");
-                foreach (var (member, wire) in wireNames)
-                    sb.AppendLine($"            if (string.Equals(text, \"{Escape(wire)}\", global::System.StringComparison.OrdinalIgnoreCase)) return {typeRef}.{member};");
-                sb.AppendLine($"            if (global::System.Enum.TryParse(typeof({typeRef}), text, true, out var named)) return ({typeRef})named;");
-            }
-            sb.AppendLine("        }");
-            if (lenient)
-            {
-                sb.AppendLine("        // LenientEnums: an integer, as JsonStringEnumConverter reads it");
-                sb.AppendLine("        if (reader.TokenType == global::System.Text.Json.JsonTokenType.Number && reader.TryGetInt32(out var number))");
-                sb.AppendLine($"            return ({typeRef})number;");
-            }
-        }
-        else
-        {
-            var tryGet = underlyingType == "long" ? "TryGetInt64" : "TryGetInt32";
-            sb.AppendLine($"        if (reader.TokenType == global::System.Text.Json.JsonTokenType.Number && reader.{tryGet}(out var number))");
-            sb.AppendLine($"            return ({typeRef})number;");
-            if (lenient)
-            {
-                sb.AppendLine("        // LenientEnums: a member name in any casing, flag combinations included");
-                sb.AppendLine($"        if (reader.TokenType == global::System.Text.Json.JsonTokenType.String && global::System.Enum.TryParse(typeof({typeRef}), reader.GetString(), true, out var named))");
-                sb.AppendLine($"            return ({typeRef})named;");
-            }
-        }
-        sb.AppendLine();
-        if (!lenient)
-        {
-            sb.AppendLine($"        if (options.TryGetTypeInfo(typeof({typeRef}), out var typeInfo))");
-            sb.AppendLine($"            return ({typeRef})global::System.Text.Json.JsonSerializer.Deserialize(ref reader, typeInfo);");
-        }
-        sb.AppendLine($"        throw new global::System.Text.Json.JsonException(\"The JSON value could not be converted to {config.Namespace}.{enumName}.\");");
-        sb.AppendLine("    }");
-        sb.AppendLine("}");
-    }
-
-
-    /// <summary>
-    /// The reading half of the <c>{Enum}Json</c> helper with <see cref="MediatorHttpItemConfig.IgnoreUnknownValues"/>.
-    /// <c>TryRead</c> reads the declared wire values (with <see cref="MediatorHttpItemConfig.LenientEnums"/> also the other
-    /// spellings) and answers false for any other string or number - a value of a newer server. <c>Read</c> makes that
-    /// <c>default</c> (the member <c>E</c>), <c>ReadOrNull</c> null (<c>E?</c>), and the converters leave it out of a
-    /// <c>List&lt;E&gt;</c>. Numeric enums keep reading every integer, as before. Other tokens (object, array, bool) still
-    /// fail: they are a broken contract, not a newer one. The helper never asks the options, so a resolver entry built on it
-    /// cannot call back into itself.
-    /// </summary>
-    void AppendTolerantEnumRead(StringBuilder sb, string enumName, bool isStringEnum, string underlyingType, List<(string Member, string Wire)> wireNames)
-    {
-        var typeRef = $"global::{config.Namespace}.{enumName}";
-        const string reader = "ref global::System.Text.Json.Utf8JsonReader reader, global::System.Text.Json.JsonSerializerOptions options";
-
-        sb.AppendLine("    /// <summary>A value this document does not declare reads as <c>default</c>.</summary>");
-        sb.AppendLine($"    public static {typeRef} Read({reader})");
-        sb.AppendLine("        => TryRead(ref reader, options, out var value) ? value : default;");
-        sb.AppendLine();
-        sb.AppendLine("    /// <summary>A value this document does not declare reads as <c>null</c>.</summary>");
-        sb.AppendLine($"    public static {typeRef}? ReadOrNull({reader})");
-        sb.AppendLine("        => TryRead(ref reader, options, out var value) ? value : null;");
-        sb.AppendLine();
-        sb.AppendLine("    /// <summary>False for a string or number this document does not declare (a newer server): the caller reads it as absent.</summary>");
-        sb.AppendLine($"    public static bool TryRead({reader}, out {typeRef} value)");
-        sb.AppendLine("    {");
-        sb.AppendLine("        if (reader.TokenType == global::System.Text.Json.JsonTokenType.String)");
-        sb.AppendLine("        {");
-        if (isStringEnum)
-        {
-            foreach (var (member, wire) in wireNames)
-                sb.AppendLine($"            if (reader.ValueTextEquals(\"{Escape(wire)}\")) {{ value = {typeRef}.{member}; return true; }}");
-        }
-        if (config.LenientEnums)
-        {
-            if (isStringEnum)
-            {
-                sb.AppendLine();
-                sb.AppendLine("            // LenientEnums: the wire names and member names in any casing");
-                sb.AppendLine("            var text = reader.GetString();");
-                foreach (var (member, wire) in wireNames)
-                    sb.AppendLine($"            if (string.Equals(text, \"{Escape(wire)}\", global::System.StringComparison.OrdinalIgnoreCase)) {{ value = {typeRef}.{member}; return true; }}");
-                sb.AppendLine($"            if (global::System.Enum.TryParse(typeof({typeRef}), text, true, out var named)) {{ value = ({typeRef})named; return true; }}");
-            }
-            else
-            {
-                sb.AppendLine("            // LenientEnums: a member name in any casing, flag combinations included");
-                sb.AppendLine($"            if (global::System.Enum.TryParse(typeof({typeRef}), reader.GetString(), true, out var named)) {{ value = ({typeRef})named; return true; }}");
-            }
-        }
-        sb.AppendLine("            value = default;");
-        sb.AppendLine("            return false;");
-        sb.AppendLine("        }");
-        sb.AppendLine("        if (reader.TokenType == global::System.Text.Json.JsonTokenType.Number)");
-        sb.AppendLine("        {");
-        if (!isStringEnum || config.LenientEnums)
-        {
-            var tryGet = underlyingType == "long" ? "TryGetInt64" : "TryGetInt32";
-            if (isStringEnum)
-                sb.AppendLine("            // LenientEnums: an integer, as JsonStringEnumConverter reads it");
-            sb.AppendLine($"            if (reader.{tryGet}(out var number)) {{ value = ({typeRef})number; return true; }}");
-        }
-        sb.AppendLine("            value = default;");
-        sb.AppendLine("            return false;");
-        sb.AppendLine("        }");
-        sb.AppendLine($"        throw new global::System.Text.Json.JsonException(\"The JSON value could not be converted to {config.Namespace}.{enumName}.\");");
-        sb.AppendLine("    }");
-    }
     
-
 
     void GenerateClass(string className, IOpenApiSchema schema, string? componentName = null)
     {
@@ -817,7 +649,7 @@ public class OpenApiModelGenerator(MediatorHttpItemConfig config, SourceProducti
                     var typeSymbol = Compilation.GetTypeByMetadataName(fullyQualifiedTypeName);
                     if (typeSymbol != null)
                     {
-                        JsonConverterSourceGenerator.GenerateJsonConverter(context, typeSymbol, this.GetEnumJsonHelper, this.RequireTypeInfo, config.IgnoreUnknownValues);
+                        JsonConverterSourceGenerator.GenerateJsonConverter(context, typeSymbol, this.GetEnumJsonHelper, this.RequireTypeInfo);
                         this.convertedTypes.Add(fullyQualifiedTypeName);
                     }
                 }

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
+using Microsoft.CodeAnalysis;
 using Microsoft.OpenApi;
 
 namespace Shiny.Mediator.SourceGenerators;
@@ -29,6 +31,73 @@ public class OpenApiOperationFilter
     public OpenApiOperationFilter(IEnumerable<string> names)
     {
         this.names = new HashSet<string>(names, StringComparer.Ordinal);
+    }
+
+
+    /// <summary>The operation lists of the project, added as additional files by SourceGenerators.targets.</summary>
+    internal static IncrementalValueProvider<ImmutableArray<AdditionalText>> GetLists(IncrementalGeneratorInitializationContext context)
+        => context.AdditionalTextsProvider
+            .Combine(context.AnalyzerConfigOptionsProvider)
+            .Where(pair => pair.Right.GetOptions(pair.Left).TryGetValue("build_metadata.AdditionalFiles.SourceItemGroup", out var group) &&
+                           group.Equals("MediatorHttpOperations", StringComparison.InvariantCultureIgnoreCase))
+            .Select((pair, _) => pair.Left)
+            .Collect();
+
+
+    /// <summary>The filter a MediatorHttp item names in its <c>Operations</c> metadata, null (and an error) if the list is missing.</summary>
+    internal static OpenApiOperationFilter? Load(
+        SourceProductionContext context,
+        AdditionalText item,
+        string operations,
+        ImmutableArray<AdditionalText> operationLists,
+        OpenApiDocument document
+    )
+    {
+        var expected = NormalizePath(operations);
+        if (!expected.StartsWith("/") && expected.IndexOf(':') < 0)
+        {
+            var itemPath = NormalizePath(item.Path);
+            var slash = itemPath.LastIndexOf('/');
+            expected = (slash >= 0 ? itemPath.Substring(0, slash + 1) : "") + expected;
+        }
+
+        var list = operationLists.FirstOrDefault(x => NormalizePath(x.Path).Equals(expected, StringComparison.OrdinalIgnoreCase));
+        var text = list?.GetText(context.CancellationToken);
+        if (text == null)
+        {
+            OpenApiHttpClientSourceGenerator.ReportDiagnostic(
+                context,
+                "SHINYMED910",
+                "OpenAPI Operation List Not Found",
+                $"The operation list '{operations}' of {item.Path} was not found or could not be read",
+                DiagnosticSeverity.Error
+            );
+            return null;
+        }
+
+        var filter = new OpenApiOperationFilter(OpenApiOperationFilter.ParseList(text.ToString()));
+        var unknown = filter.GetUnknown(document);
+        if (unknown.Count > 0)
+        {
+            OpenApiHttpClientSourceGenerator.ReportDiagnostic(
+                context,
+                "SHINYMED911",
+                "Unknown Names in OpenAPI Operation List",
+                $"{unknown.Count} name(s) in '{operations}' are neither an operation nor a schema of {item.Path}: {String.Join(", ", unknown)}",
+                DiagnosticSeverity.Warning
+            );
+        }
+        return filter;
+    }
+
+
+    // forward slashes and no "./" segments, so paths from MSBuild and from metadata compare as strings
+    static string NormalizePath(string path)
+    {
+        var normalized = path.Trim().Replace('\\', '/');
+        while (normalized.StartsWith("./"))
+            normalized = normalized.Substring(2);
+        return normalized.Replace("/./", "/");
     }
 
 

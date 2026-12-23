@@ -9,9 +9,8 @@ namespace Shiny.Mediator.Tests.SourceGeneration;
 /// <c>IgnoreUnknownValues="true"</c>: a value a newer server sends and this document does not declare reads as if it were not
 /// there, instead of failing the whole response - an enum string becomes <c>default</c> for <c>E</c>, <c>null</c> for <c>E?</c>
 /// and is left out of a <c>List&lt;E&gt;</c> member; an unknown discriminator reads as <c>null</c>. unknown-values.json is
-/// generated three times: UnknownValuesApi (with LenientEnums and without enum attributes, as the POS client uses it),
-/// UnknownValuesStrictApi (without LenientEnums) and UnknownValuesOffApi (without the option). Read through the generated
-/// resolver only, as in an app without reflection.
+/// generated twice: UnknownValuesApi with the option, as the POS client uses it, and UnknownValuesOffApi without. Read through
+/// the generated resolver only, as in an app without reflection.
 /// </summary>
 public class OpenApiIgnoreUnknownValuesTests
 {
@@ -106,20 +105,6 @@ public class OpenApiIgnoreUnknownValuesTests
         JsonSerializer.Serialize<UnknownValuesApi.ValuationBasis?>(UnknownValuesApi.ValuationBasis.receipt, nullable).ShouldBe("\"receipt\"");
     }
 
-    [Fact]
-    public void Without_LenientEnums_Only_The_Declared_Spelling_Is_Known()
-    {
-        var item = Deserialize<UnknownValuesStrictApi.StockItemData>("""
-            {"productName":"x","valuationBasis":"receipt","previousBasis":"RECEIPT","bases":["purchasePrice",1,"none"],"kind":2}
-            """);
-
-        item.ValuationBasis.ShouldBe(UnknownValuesStrictApi.ValuationBasis.receipt);
-        item.PreviousBasis.ShouldBeNull();
-        item.Bases.ShouldBe([UnknownValuesStrictApi.ValuationBasis.purchasePrice, UnknownValuesStrictApi.ValuationBasis.none]);
-        item.Kind.ShouldBe(UnknownValuesStrictApi.StockKind.Extra);
-        Deserialize<UnknownValuesStrictApi.StockItemData>("""{"productName":"x","valuationBasis":"none","kind":"Extra"}""").Kind.ShouldBeNull();
-    }
-
     [Theory]
     [InlineData("""{"productName":"x","valuationBasis":"average"}""")]
     [InlineData("""{"productName":"x","valuationBasis":"none","bases":["average"]}""")]
@@ -137,7 +122,6 @@ public class OpenApiIgnoreUnknownValuesTests
     public void A_Broken_Contract_Still_Fails(string json)
     {
         Should.Throw<JsonException>(() => Deserialize<UnknownValuesApi.StockItemData>(json));
-        Should.Throw<JsonException>(() => Deserialize<UnknownValuesStrictApi.StockItemData>(json));
     }
 
     [Fact]
@@ -148,9 +132,6 @@ public class OpenApiIgnoreUnknownValuesTests
         Read("\"average\"", UnknownValuesApi.ValuationBasisJson.Read, options).ShouldBe(default(UnknownValuesApi.ValuationBasis));
         Read("\"average\"", UnknownValuesApi.ValuationBasisJson.ReadOrNull, options).ShouldBeNull();
         Read("\"Bundle\"", UnknownValuesApi.StockKindJson.ReadOrNull, options).ShouldBeNull();
-        Read("\"RECEIPT\"", UnknownValuesStrictApi.ValuationBasisJson.ReadOrNull, options).ShouldBeNull();
-        Read("0", UnknownValuesStrictApi.ValuationBasisJson.ReadOrNull, options).ShouldBeNull();
-        Read("\"receipt\"", UnknownValuesStrictApi.ValuationBasisJson.Read, options).ShouldBe(UnknownValuesStrictApi.ValuationBasis.receipt);
     }
 
     [Fact]

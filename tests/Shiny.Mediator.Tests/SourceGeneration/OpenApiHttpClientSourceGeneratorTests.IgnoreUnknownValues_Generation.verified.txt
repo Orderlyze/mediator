@@ -53,7 +53,7 @@ public static class ValuationBasisJson
             if (reader.ValueTextEquals("receipt")) { value = global::TestApi.ValuationBasis.receipt; return true; }
             if (reader.ValueTextEquals("purchasePrice")) { value = global::TestApi.ValuationBasis.purchasePrice; return true; }
 
-            // LenientEnums: the wire names and member names in any casing
+            // the wire names and member names in any casing
             var text = reader.GetString();
             if (string.Equals(text, "none", global::System.StringComparison.OrdinalIgnoreCase)) { value = global::TestApi.ValuationBasis.none; return true; }
             if (string.Equals(text, "receipt", global::System.StringComparison.OrdinalIgnoreCase)) { value = global::TestApi.ValuationBasis.receipt; return true; }
@@ -64,7 +64,7 @@ public static class ValuationBasisJson
         }
         if (reader.TokenType == global::System.Text.Json.JsonTokenType.Number)
         {
-            // LenientEnums: an integer, as JsonStringEnumConverter reads it
+            // an integer, as JsonStringEnumConverter reads it
             if (reader.TryGetInt32(out var number)) { value = (global::TestApi.ValuationBasis)number; return true; }
             value = default;
             return false;
@@ -114,7 +114,7 @@ public static class StockKindJson
     {
         if (reader.TokenType == global::System.Text.Json.JsonTokenType.String)
         {
-            // LenientEnums: a member name in any casing, flag combinations included
+            // a member name in any casing, flag combinations included
             if (global::System.Enum.TryParse(typeof(global::TestApi.StockKind), reader.GetString(), true, out var named)) { value = (global::TestApi.StockKind)named; return true; }
             value = default;
             return false;
@@ -921,10 +921,7 @@ internal sealed class TestApiJsonResolver : IJsonTypeInfoResolver
             => reader.TokenType == global::System.Text.Json.JsonTokenType.Null ? null : this.read(ref reader, options);
 
         public override void Write(global::System.Text.Json.Utf8JsonWriter writer, T? value, JsonSerializerOptions options)
-        {
-            if (value is null) { writer.WriteNullValue(); return; }
-            this.write(writer, value.Value);
-        }
+        { if (value is null) writer.WriteNullValue(); else this.write(writer, value.Value); }
     }
 }
 

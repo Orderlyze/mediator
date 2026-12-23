@@ -65,9 +65,7 @@
         <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="UseInternalClasses" Visible="false"/>
         <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="GenerateModelsOnly" Visible="false"/>
         <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="GenerateJsonConverters" Visible="false"/>
-        <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="LenientEnums" Visible="false"/>
         <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="UsedCollectionsOnly" Visible="false"/>
-        <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="OmitEnumConverterAttributes" Visible="false"/>
         <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="IgnoreUnknownValues" Visible="false"/>
         <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="UseEnumNames" Visible="false"/>
         <CompilerVisibleItemMetadata Include="AdditionalFiles" MetadataName="ContractPrefix" Visible="false"/>
@@ -84,9 +82,7 @@
                              UseInternalClasses="%(MediatorHttp.UseInternalClasses)"
                              GenerateModelsOnly="%(MediatorHttp.GenerateModelsOnly)"
                              GenerateJsonConverters="%(MediatorHttp.GenerateJsonConverters)"
-                             LenientEnums="%(MediatorHttp.LenientEnums)"
                              UsedCollectionsOnly="%(MediatorHttp.UsedCollectionsOnly)"
-                             OmitEnumConverterAttributes="%(MediatorHttp.OmitEnumConverterAttributes)"
                              IgnoreUnknownValues="%(MediatorHttp.IgnoreUnknownValues)"
                              UseEnumNames="%(MediatorHttp.UseEnumNames)"
                              ContractPrefix="%(MediatorHttp.ContractPrefix)"

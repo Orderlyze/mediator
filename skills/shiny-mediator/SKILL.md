@@ -25,10 +25,6 @@ triggers:
   - OpenAPI
   - HTTP client
   - MediatorHttp
-  - LenientEnums
-  - UsedCollectionsOnly
-  - OmitEnumConverterAttributes
-  - IgnoreUnknownValues
   - discriminator
   - polymorphism
   - oneOf
@@ -296,30 +292,11 @@ public partial class Customer { /* ... */ }
 ```
 
 **OpenAPI HTTP clients with `GenerateJsonConverters="true"`:** the OpenAPI generator emits a
-custom `IJsonTypeInfoResolver` covering every generated model + contract (including `List<T>` /
-`T[]` shapes) plus a `[ModuleInitializer]`. Users don't need `[ShinyJsonContext]` for
-OpenAPI-generated types. Enum members of the models are read and written by the model's converter
-through a static `{Enum}Json` helper per enum: the document's wire values directly, anything else
-through the options' own metadata for the enum (if any), otherwise a `JsonException`. With
-`LenientEnums="true"` the helper reads other spellings itself instead - any member name in any casing
-(flag combinations included) and, for string enums, the wire names in any casing and any integer -
-through the non-generic `Enum.TryParse(Type, …)`, never asking the options (no reflection; use it for
-an API that sends an enum sometimes as name and sometimes as number). With `IgnoreUnknownValues="true"` the helper
-also gets `TryRead`/`ReadOrNull`: a value the document does not declare reads as `default` for `E`, `null` for
-`E?` and is left out of a `List<E>` member, again without asking the options (use it for a client that must keep
-working when a newer server adds enum values). The resolver
-only registers enums that generated code still asks the options for (a request body, a response, or
-a member shape other than `E`, `E?` and `List<E>`), so AOT/ReadyToRun don't compile
-System.Text.Json's generic converter machinery once per enum. Every other member a converter does
-not write itself (nested models, lists, dates, `Dictionary<string, V>` from `additionalProperties`)
-goes through the `JsonTypeInfo<T>` the options resolve (`options.GetTypeInfo(typeof(T))`), never the
-`JsonSerializerOptions` overloads of `JsonSerializer`, so the generated client has no IL2026/IL3050;
-the resolver provides metadata for each of those member, body and response types on its own (scalars such as
-`Guid`, `DateOnly`, `T?` included - a `T?` always brings `T`, since System.Text.Json configures `T?` by asking the
-options for `T`; converters on `JsonSerializerOptions.Converters` still win for scalars). By default
-it also wires `List<T>` and `T[]` of every model; with `UsedCollectionsOnly="true"` only the collections
-generated code reaches (one generic instantiation per model less in AOT/ReadyToRun output) - code that
-serializes another collection of generated models brings its own `JsonTypeInfo` for it.
+custom `IJsonTypeInfoResolver` covering every generated model + contract + enum
+(including `Nullable<TEnum>`), every scalar the generated code touches (`Guid`, `DateOnly`, `T?`…) and
+`List<T>` / `T[]` / `Dictionary<string, V>` shapes at any depth, plus a `[ModuleInitializer]`. Converters
+on `JsonSerializerOptions.Converters` still win for scalars. Users don't need `[ShinyJsonContext]` for
+OpenAPI-generated types, and the generated converters are free of `IL2026`/`IL3050` warnings.
 
 **Attribute-driven HTTP clients (`[Get]` / `[Post]` / `[Body]`):** user-written types; require
 explicit `[ShinyJsonContext]` registration.
@@ -600,10 +577,9 @@ Generate contracts, models, and handlers directly from OpenAPI/Swagger specs. Ad
 | `UseInternalClasses` | Generate internal classes instead of public |
 | `GenerateModelsOnly` | Only generate models, no handlers |
 | `GenerateJsonConverters` | Generate `JsonConverter` implementations for enums |
-| `LenientEnums` | With `GenerateJsonConverters`: enums also read any member name (any casing) and string enums any integer, without reflection |
 | `UsedCollectionsOnly` | With `GenerateJsonConverters`: the resolver wires `List<T>`/`T[]` of a model only where generated code reaches it (member, body, response) - smaller AOT/ReadyToRun output; other model collections need their own type info |
-| `OmitEnumConverterAttributes` | With `GenerateJsonConverters`: generated enums carry no `[JsonConverter(JsonStringEnumConverter<E>/JsonNumberEnumConverter<E>)]` - the generated converters and resolver don't need it, NativeAOT would keep a converter per enum; reflection or own source-generated contexts then write string enums as numbers |
-| `IgnoreUnknownValues` | With `GenerateJsonConverters`: a value the document does not declare (a newer server) reads as absent instead of failing the response - an enum string becomes `default` for `E`, `null` for `E?` and is left out of a `List<E>` member; an unknown discriminator reads as `null`. Missing discriminators and other token types still throw; writing is unchanged |
+| `IgnoreUnknownValues` | With `GenerateJsonConverters`: a value the document does not declare (a newer server) reads as absent instead of failing the response - an enum value becomes `default` for `E`, `null` for `E?` and is left out of a `List<E>` member; an unknown discriminator reads as `null`. Enums read any spelling (name in any casing, number) through a static `{Enum}Json` helper and carry no `[JsonConverter]`, so reflection or own source-generated contexts write string enums as numbers |
+| `Operations` | Path of an operation list next to the document (one operationId or schema name per line, `#` comments): only these and what they reach are generated |
 | `UseEnumNames` | `true` = name numeric enum members from `x-enumNames` / `x-enum-varnames` and add `[Flags]` for `x-enumFlags` (default off: `Value1`, `ValueMinus1`) |
 
 **Type mapping notes:** `format: decimal` → `decimal`, `format: byte` / `binary` → `byte[]` (base64), integer enums with values outside `int` → `enum : long`.
@@ -614,8 +590,8 @@ emit it) generates an `abstract partial class Base` carrying `[JsonConverter(typ
 `public abstract string Kind`, plus `partial class Variant : Base` with `Kind` overridden to its discriminator value.
 Deserialize to the base type (`List<Animal>`) and pattern-match on the variant (`if (a is Dog d)`). To send one,
 construct the variant (`new Dog { ... }`); do not set the discriminator by hand. Unmapped variants use their schema
-name as the value. `$type` becomes a `Type` property. A missing discriminator throws `JsonException`, an unknown one
-too - unless `IgnoreUnknownValues="true"`, where the variant reads as `null` (a list keeps the element as `null`).
+name as the value. `$type` becomes a `Type` property. An unknown or missing discriminator throws `JsonException`
+(with `IgnoreUnknownValues="true"` an unknown one reads as `null`).
 
 **Server-sent event streams:** an operation whose success response is `text/event-stream` (and no
 `application/json`) generates `IStreamRequest<T>, IServerSentEventsStream` instead of `IRequest<T>`. `T` is the event

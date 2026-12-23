@@ -56,15 +56,26 @@ public class OpenApiHttpClientSourceGenerator : IIncrementalGenerator
             });
 
         // Find all MediatorHttp items in the project
-        var mediatorHttpItems = GetAdditionalTexts(context, "MediatorHttp");
-        // Operation lists named by a MediatorHttp item's Operations metadata (added by SourceGenerators.targets)
-        var operationLists = GetAdditionalTexts(context, "MediatorHttpOperations");
+        var mediatorHttpItems = context.AdditionalTextsProvider
+            .Combine(context.AnalyzerConfigOptionsProvider)
+            .Where(pair =>
+            {
+                var (text, configOptions) = pair;
+                var options = configOptions.GetOptions(text);
+
+                if (!options.TryGetValue("build_metadata.AdditionalFiles.SourceItemGroup", out var value))
+                    return false;
+
+                return value.Equals("MediatorHttp", StringComparison.InvariantCultureIgnoreCase);
+            })
+            .Select((pair, _) => pair.Left)
+            .Collect();
 
         var combined = mediatorHttpItems
             .Combine(rootNamespace)
             .Combine(context.AnalyzerConfigOptionsProvider)
             .Combine(context.CompilationProvider)
-            .Combine(operationLists);
+            .Combine(OpenApiOperationFilter.GetLists(context));
 
         context.RegisterSourceOutput(combined, (sourceContext, data) =>
         {
@@ -114,25 +125,6 @@ public class OpenApiHttpClientSourceGenerator : IIncrementalGenerator
         });
     }
 
-    static IncrementalValueProvider<System.Collections.Immutable.ImmutableArray<AdditionalText>> GetAdditionalTexts(
-        IncrementalGeneratorInitializationContext context,
-        string sourceItemGroup
-    ) => context.AdditionalTextsProvider
-        .Combine(context.AnalyzerConfigOptionsProvider)
-        .Where(pair =>
-        {
-            var (text, configOptions) = pair;
-            var options = configOptions.GetOptions(text);
-
-            if (!options.TryGetValue("build_metadata.AdditionalFiles.SourceItemGroup", out var value))
-                return false;
-
-            return value.Equals(sourceItemGroup, StringComparison.InvariantCultureIgnoreCase);
-        })
-        .Select((pair, _) => pair.Left)
-        .Collect();
-
-
     static MediatorHttpItemConfig GetConfig(
         AnalyzerConfigOptionsProvider configProvider,
         AdditionalText item,
@@ -149,9 +141,7 @@ public class OpenApiHttpClientSourceGenerator : IIncrementalGenerator
             GenerateModelsOnly = GetProperty(options, "GenerateModelsOnly", null)?.Equals("true", StringComparison.InvariantCultureIgnoreCase) ?? false,
             UseInternalClasses = GetProperty(options, "UseInternalClasses", null)?.Equals("true", StringComparison.InvariantCultureIgnoreCase) ?? Constants.DefaultOpenApiRegistrationUseInternal,
             GenerateJsonConverters = GetProperty(options, "GenerateJsonConverters", null)?.Equals("true", StringComparison.InvariantCultureIgnoreCase) ?? Constants.DefaultOpenApiGenerateJsonConverters,
-            LenientEnums = GetProperty(options, "LenientEnums", null)?.Equals("true", StringComparison.InvariantCultureIgnoreCase) ?? Constants.DefaultOpenApiLenientEnums,
             UsedCollectionsOnly = GetProperty(options, "UsedCollectionsOnly", null)?.Equals("true", StringComparison.InvariantCultureIgnoreCase) ?? Constants.DefaultOpenApiUsedCollectionsOnly,
-            OmitEnumConverterAttributes = GetProperty(options, "OmitEnumConverterAttributes", null)?.Equals("true", StringComparison.InvariantCultureIgnoreCase) ?? Constants.DefaultOpenApiOmitEnumConverterAttributes,
             IgnoreUnknownValues = GetProperty(options, "IgnoreUnknownValues", null)?.Equals("true", StringComparison.InvariantCultureIgnoreCase) ?? Constants.DefaultOpenApiIgnoreUnknownValues,
             Operations = GetProperty(options, "Operations", null),
             UseEnumNames = GetProperty(options, "UseEnumNames", null)?.Equals("true", StringComparison.InvariantCultureIgnoreCase) ?? false
@@ -281,7 +271,7 @@ public class OpenApiHttpClientSourceGenerator : IIncrementalGenerator
             OpenApiOperationFilter? filter = null;
             if (config.Operations != null)
             {
-                filter = LoadOperationFilter(context, item, config.Operations, operationLists, document);
+                filter = OpenApiOperationFilter.Load(context, item, config.Operations, operationLists, document);
                 if (filter == null)
                     return handlers;
             }
@@ -334,11 +324,10 @@ public class OpenApiHttpClientSourceGenerator : IIncrementalGenerator
             modelGenerator.NullableScalarTypeNames.Count == 0)
             return;
 
-        // Sort for deterministic output. Enums only where generated code asks the options for them -
-        // the per-type converters read and write enum members through the enum's {Enum}Json helper.
+        // Sort for deterministic output. With helpers, enums only where generated code still asks the options for them.
         var ordered = converted.OrderBy(x => x, StringComparer.Ordinal).ToList();
         var orderedEnums = enums
-            .Where(x => modelGenerator.EnumsNeedingTypeInfo.Contains(x.Key))
+            .Where(x => !config.EnumsThroughHelpers || modelGenerator.EnumsNeedingTypeInfo.Contains(x.Key))
             .OrderBy(x => x.Key, StringComparer.Ordinal)
             .ToList();
 
@@ -373,7 +362,7 @@ public class OpenApiHttpClientSourceGenerator : IIncrementalGenerator
             sb.AppendLine($"            return JsonMetadataServices.CreateValueInfo<{typeRef}>(options, new {converterRef}());");
         }
 
-        // Per-enum (only those reached through the options): register the enum and its Nullable<T> counterpart with the right converter.
+        // Per-enum: register the enum and its Nullable<T> counterpart with the right converter.
         // String enums use System.Text.Json.Serialization.JsonStringEnumConverter<T> (a factory —
         // CreateValueInfo accepts factories directly but our NullableEnumConverter<T> needs an
         // unwrapped JsonConverter<T>, so we materialize via factory.CreateConverter for the
@@ -383,18 +372,9 @@ public class OpenApiHttpClientSourceGenerator : IIncrementalGenerator
         {
             var typeRef = $"global::{kv.Key}";
 
-            if (config.LenientEnums || config.IgnoreUnknownValues)
+            if (config.EnumsThroughHelpers)
             {
-                // LenientEnums: the enum's {Enum}Json helper, so a body or response reads exactly like a member.
-                // The lenient helper never asks the options, so this entry cannot call back into itself.
-                // IgnoreUnknownValues: the same, and an unknown value reads as default (E) or null (E?), as a member does.
-                var helper = $"new HelperEnumConverter<{typeRef}>({typeRef}Json.Read, {typeRef}Json.Write)";
-                sb.AppendLine($"        if (type == typeof({typeRef}))");
-                sb.AppendLine($"            return JsonMetadataServices.CreateValueInfo<{typeRef}>(options, {helper});");
-                sb.AppendLine($"        if (type == typeof({typeRef}?))");
-                sb.AppendLine(config.IgnoreUnknownValues
-                    ? $"            return JsonMetadataServices.CreateValueInfo<{typeRef}?>(options, new HelperNullableEnumConverter<{typeRef}>({typeRef}Json.ReadOrNull, {typeRef}Json.Write));"
-                    : $"            return JsonMetadataServices.CreateValueInfo<{typeRef}?>(options, new NullableEnumConverter<{typeRef}>({helper}));");
+                OpenApiEnumJson.AppendResolverEntry(sb, typeRef);
             }
             else if (kv.Value)
             {
@@ -552,75 +532,26 @@ public class OpenApiHttpClientSourceGenerator : IIncrementalGenerator
         sb.AppendLine("        try { return options.GetTypeInfo(typeof(T)) as JsonTypeInfo<T>; }");
         sb.AppendLine("        catch (System.InvalidOperationException) { return null; }");
         sb.AppendLine("    }");
-        if (orderedEnums.Count > 0)
-        {
-            sb.AppendLine();
-            sb.AppendLine("    sealed class NullableEnumConverter<T> : global::System.Text.Json.Serialization.JsonConverter<T?> where T : struct, System.Enum");
-            sb.AppendLine("    {");
-            sb.AppendLine("        readonly global::System.Text.Json.Serialization.JsonConverter<T> inner;");
-            sb.AppendLine("        public NullableEnumConverter(global::System.Text.Json.Serialization.JsonConverter<T> inner) => this.inner = inner;");
-            sb.AppendLine();
-            sb.AppendLine("        public override T? Read(ref global::System.Text.Json.Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)");
-            sb.AppendLine("        {");
-            sb.AppendLine("            if (reader.TokenType == global::System.Text.Json.JsonTokenType.Null) return null;");
-            sb.AppendLine("            return this.inner.Read(ref reader, typeof(T), options);");
-            sb.AppendLine("        }");
-            sb.AppendLine();
-            sb.AppendLine("        public override void Write(global::System.Text.Json.Utf8JsonWriter writer, T? value, JsonSerializerOptions options)");
-            sb.AppendLine("        {");
-            sb.AppendLine("            if (value is null) { writer.WriteNullValue(); return; }");
-            sb.AppendLine("            this.inner.Write(writer, value.Value, options);");
-            sb.AppendLine("        }");
-            sb.AppendLine("    }");
-            if (config.LenientEnums || config.IgnoreUnknownValues)
-            {
-                sb.AppendLine();
-                sb.AppendLine("    delegate T EnumReader<T>(ref global::System.Text.Json.Utf8JsonReader reader, JsonSerializerOptions options);");
-                sb.AppendLine();
-                sb.AppendLine("    sealed class HelperEnumConverter<T> : global::System.Text.Json.Serialization.JsonConverter<T> where T : struct, System.Enum");
-                sb.AppendLine("    {");
-                sb.AppendLine("        readonly EnumReader<T> read;");
-                sb.AppendLine("        readonly Action<global::System.Text.Json.Utf8JsonWriter, T> write;");
-                sb.AppendLine();
-                sb.AppendLine("        public HelperEnumConverter(EnumReader<T> read, Action<global::System.Text.Json.Utf8JsonWriter, T> write)");
-                sb.AppendLine("        {");
-                sb.AppendLine("            this.read = read;");
-                sb.AppendLine("            this.write = write;");
-                sb.AppendLine("        }");
-                sb.AppendLine();
-                sb.AppendLine("        public override T Read(ref global::System.Text.Json.Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)");
-                sb.AppendLine("            => this.read(ref reader, options);");
-                sb.AppendLine();
-                sb.AppendLine("        public override void Write(global::System.Text.Json.Utf8JsonWriter writer, T value, JsonSerializerOptions options)");
-                sb.AppendLine("            => this.write(writer, value);");
-                sb.AppendLine("    }");
-            }
-            if (config.IgnoreUnknownValues)
-            {
-                // E? through the helper's ReadOrNull: an unknown value is null, not default
-                sb.AppendLine();
-                sb.AppendLine("    sealed class HelperNullableEnumConverter<T> : global::System.Text.Json.Serialization.JsonConverter<T?> where T : struct, System.Enum");
-                sb.AppendLine("    {");
-                sb.AppendLine("        readonly EnumReader<T?> read;");
-                sb.AppendLine("        readonly Action<global::System.Text.Json.Utf8JsonWriter, T> write;");
-                sb.AppendLine();
-                sb.AppendLine("        public HelperNullableEnumConverter(EnumReader<T?> read, Action<global::System.Text.Json.Utf8JsonWriter, T> write)");
-                sb.AppendLine("        {");
-                sb.AppendLine("            this.read = read;");
-                sb.AppendLine("            this.write = write;");
-                sb.AppendLine("        }");
-                sb.AppendLine();
-                sb.AppendLine("        public override T? Read(ref global::System.Text.Json.Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)");
-                sb.AppendLine("            => reader.TokenType == global::System.Text.Json.JsonTokenType.Null ? null : this.read(ref reader, options);");
-                sb.AppendLine();
-                sb.AppendLine("        public override void Write(global::System.Text.Json.Utf8JsonWriter writer, T? value, JsonSerializerOptions options)");
-                sb.AppendLine("        {");
-                sb.AppendLine("            if (value is null) { writer.WriteNullValue(); return; }");
-                sb.AppendLine("            this.write(writer, value.Value);");
-                sb.AppendLine("        }");
-                sb.AppendLine("    }");
-            }
-        }
+        sb.AppendLine();
+        sb.AppendLine("    sealed class NullableEnumConverter<T> : global::System.Text.Json.Serialization.JsonConverter<T?> where T : struct, System.Enum");
+        sb.AppendLine("    {");
+        sb.AppendLine("        readonly global::System.Text.Json.Serialization.JsonConverter<T> inner;");
+        sb.AppendLine("        public NullableEnumConverter(global::System.Text.Json.Serialization.JsonConverter<T> inner) => this.inner = inner;");
+        sb.AppendLine();
+        sb.AppendLine("        public override T? Read(ref global::System.Text.Json.Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)");
+        sb.AppendLine("        {");
+        sb.AppendLine("            if (reader.TokenType == global::System.Text.Json.JsonTokenType.Null) return null;");
+        sb.AppendLine("            return this.inner.Read(ref reader, typeof(T), options);");
+        sb.AppendLine("        }");
+        sb.AppendLine();
+        sb.AppendLine("        public override void Write(global::System.Text.Json.Utf8JsonWriter writer, T? value, JsonSerializerOptions options)");
+        sb.AppendLine("        {");
+        sb.AppendLine("            if (value is null) { writer.WriteNullValue(); return; }");
+        sb.AppendLine("            this.inner.Write(writer, value.Value, options);");
+        sb.AppendLine("        }");
+        sb.AppendLine("    }");
+        if (config.EnumsThroughHelpers && orderedEnums.Count > 0)
+            OpenApiEnumJson.AppendResolverConverters(sb);
         sb.AppendLine("}");
         sb.AppendLine();
         sb.AppendLine(Constants.GeneratedCodeAttributeString);
@@ -640,8 +571,6 @@ public class OpenApiHttpClientSourceGenerator : IIncrementalGenerator
             : typeName.Contains(".") ? typeName : $"{config.Namespace}.{typeName}";
 
 
-
-
     static string DeriveContextName(string namespaceName)
     {
         if (string.IsNullOrWhiteSpace(namespaceName))
@@ -650,62 +579,6 @@ public class OpenApiHttpClientSourceGenerator : IIncrementalGenerator
         var lastDot = namespaceName.LastIndexOf('.');
         return lastDot < 0 ? namespaceName : namespaceName.Substring(lastDot + 1);
     }
-
-    static OpenApiOperationFilter? LoadOperationFilter(
-        SourceProductionContext context,
-        AdditionalText item,
-        string operations,
-        System.Collections.Immutable.ImmutableArray<AdditionalText> operationLists,
-        OpenApiDocument document
-    )
-    {
-        var expected = NormalizePath(operations);
-        if (!expected.StartsWith("/") && expected.IndexOf(':') < 0)
-        {
-            var itemPath = NormalizePath(item.Path);
-            var slash = itemPath.LastIndexOf('/');
-            expected = (slash >= 0 ? itemPath.Substring(0, slash + 1) : "") + expected;
-        }
-
-        var list = operationLists.FirstOrDefault(x => NormalizePath(x.Path).Equals(expected, StringComparison.OrdinalIgnoreCase));
-        var text = list?.GetText(context.CancellationToken);
-        if (text == null)
-        {
-            ReportDiagnostic(
-                context,
-                "SHINYMED010",
-                "OpenAPI Operation List Not Found",
-                $"The operation list '{operations}' of {item.Path} was not found or could not be read",
-                DiagnosticSeverity.Error
-            );
-            return null;
-        }
-
-        var filter = new OpenApiOperationFilter(OpenApiOperationFilter.ParseList(text.ToString()));
-        var unknown = filter.GetUnknown(document);
-        if (unknown.Count > 0)
-        {
-            ReportDiagnostic(
-                context,
-                "SHINYMED011",
-                "Unknown Names in OpenAPI Operation List",
-                $"{unknown.Count} name(s) in '{operations}' are neither an operation nor a schema of {item.Path}: {String.Join(", ", unknown)}",
-                DiagnosticSeverity.Warning
-            );
-        }
-        return filter;
-    }
-
-
-    // forward slashes and no "./" segments, so paths from MSBuild and from metadata compare as strings
-    static string NormalizePath(string path)
-    {
-        var normalized = path.Trim().Replace('\\', '/');
-        while (normalized.StartsWith("./"))
-            normalized = normalized.Substring(2);
-        return normalized.Replace("/./", "/");
-    }
-
 
     static void GenerateComponents(
         OpenApiDocument document,
@@ -824,7 +697,7 @@ public class OpenApiHttpClientSourceGenerator : IIncrementalGenerator
 
         // Determine response type (the event payload type for a stream)
         var responseType = eventType ?? GetResponseType(operation, config, modelGenerator, opId);
-        // the handler reads the response (and sends the body) through the serializer's options
+        // read through the options by the handler (List<T>, Dictionary<string, V>, scalars ...)
         modelGenerator.RequireTypeInfo(responseType);
         
         // Determine HTTP method
@@ -1049,7 +922,7 @@ public class OpenApiHttpClientSourceGenerator : IIncrementalGenerator
                 }
                 else
                 {
-                    JsonConverterSourceGenerator.GenerateJsonConverter(context, typeSymbol, modelGenerator.GetEnumJsonHelper, modelGenerator.RequireTypeInfo, config.IgnoreUnknownValues);
+                    JsonConverterSourceGenerator.GenerateJsonConverter(context, typeSymbol, modelGenerator.GetEnumJsonHelper, modelGenerator.RequireTypeInfo);
                     modelGenerator.ConvertedTypeNames.Add(fullyQualifiedTypeName);
                 }
             }
@@ -1074,7 +947,7 @@ public class OpenApiHttpClientSourceGenerator : IIncrementalGenerator
 
     /// <summary>A schema describing raw bytes (string/binary) rather than a JSON shape — also through a $ref.</summary>
     static bool IsBinarySchema(IOpenApiSchema schema)
-        => schema.Format is "binary" or "byte" && (schema.Type == null || schema.Type.Value.HasFlag(JsonSchemaType.String));
+        => schema.Format == "binary" && (schema.Type == null || schema.Type.Value.HasFlag(JsonSchemaType.String));
     
     static string GetResponseType(
         OpenApiOperation operation,
@@ -1404,7 +1277,7 @@ public class OpenApiHttpClientSourceGenerator : IIncrementalGenerator
     }
     
 
-    static void ReportDiagnostic(
+    internal static void ReportDiagnostic(
         SourceProductionContext context,
         string id,
         string title,

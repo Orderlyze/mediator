@@ -77,8 +77,7 @@ internal static class HttpHandlerCodeGenerator
         var routeExpression = BuildRouteExpression(route, propertiesList);
         sb.AppendLine($"        var route = {routeExpression};");
         
-        // Add query parameters conditionally to route. Values travel culture-invariant (dates as ISO 8601)
-        // and URL-encoded; collections repeat the parameter (?tag=a&tag=b).
+        // Add query parameters conditionally to route
         var queryProps = propertiesList.Where(p => p.ParameterType == HttpParameterType.Query).ToList();
         if (queryProps.Count > 0)
         {

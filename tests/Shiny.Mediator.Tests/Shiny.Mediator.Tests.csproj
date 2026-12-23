@@ -80,52 +80,31 @@
         <!--additional files are keyed by path, so the generated-converter variants read copies-->
         <MediatorHttp Include="$(IntermediateOutputPath)polymorphism\polymorphism-union.json" Namespace="PolyUnionGenerated" GenerateJsonConverters="true" Visible="false"/>
         <MediatorHttp Include="$(IntermediateOutputPath)polymorphism\polymorphism-inheritance.json" Namespace="PolyInheritGenerated" GenerateJsonConverters="true" Visible="false"/>
-        <MediatorHttp Include="SourceGeneration\enums.json"
-                      Namespace="EnumsApi"
+        <!--enums with IgnoreUnknownValues, and the same document without it (a copy, files are keyed by path)-->
+        <MediatorHttp Include="SourceGeneration\tolerant-enums.json"
+                      Namespace="TolerantEnumsApi"
+                      ContractPostfix="HttpRequest"
+                      GenerateJsonConverters="true"
+                      IgnoreUnknownValues="true"
+                      UseEnumNames="true"
+                      Visible="false"/>
+        <MediatorHttp Include="$(IntermediateOutputPath)default\tolerant-enums.json"
+                      Namespace="DefaultEnumsApi"
                       ContractPostfix="HttpRequest"
                       GenerateJsonConverters="true"
                       UseEnumNames="true"
                       Visible="false"/>
-        <!--the same enums with LenientEnums: names and numbers read by the helpers themselves (a copy, files are keyed by path)-->
-        <MediatorHttp Include="$(IntermediateOutputPath)lenient\enums.json"
-                      Namespace="LenientEnumsApi"
-                      ContractPostfix="HttpRequest"
-                      GenerateJsonConverters="true"
-                      LenientEnums="true"
-                      UseEnumNames="true"
-                      Visible="false"/>
-        <!--the lenient enums once more without their [JsonConverter] attributes: only the helpers and the resolver read them-->
-        <MediatorHttp Include="$(IntermediateOutputPath)plain\enums.json"
-                      Namespace="PlainEnumsApi"
-                      ContractPostfix="HttpRequest"
-                      GenerateJsonConverters="true"
-                      LenientEnums="true"
-                      OmitEnumConverterAttributes="true"
-                      UseEnumNames="true"
-                      Visible="false"/>
-        <!--IgnoreUnknownValues: values of a newer server read as absent - as the POS client uses it (lenient, no enum attributes)...-->
         <MediatorHttp Include="SourceGeneration\unknown-values.json"
                       Namespace="UnknownValuesApi"
                       ContractPostfix="HttpRequest"
                       GenerateJsonConverters="true"
-                      LenientEnums="true"
-                      OmitEnumConverterAttributes="true"
                       IgnoreUnknownValues="true"
                       UseEnumNames="true"
                       Visible="false"/>
-        <!--...without LenientEnums, and the same document without the option (unknown values still fail)-->
-        <MediatorHttp Include="$(IntermediateOutputPath)unknown-strict\unknown-values.json"
-                      Namespace="UnknownValuesStrictApi"
-                      ContractPostfix="HttpRequest"
-                      GenerateJsonConverters="true"
-                      IgnoreUnknownValues="true"
-                      UseEnumNames="true"
-                      Visible="false"/>
-        <MediatorHttp Include="$(IntermediateOutputPath)unknown-off\unknown-values.json"
+        <MediatorHttp Include="$(IntermediateOutputPath)default\unknown-values.json"
                       Namespace="UnknownValuesOffApi"
                       ContractPostfix="HttpRequest"
                       GenerateJsonConverters="true"
-                      LenientEnums="true"
                       UseEnumNames="true"
                       Visible="false"/>
         <!--UsedCollectionsOnly: List<T>/T[] of a model only where generated code reaches them (a copy wires the default)-->
@@ -135,7 +114,7 @@
                       GenerateJsonConverters="true"
                       UsedCollectionsOnly="true"
                       Visible="false"/>
-        <MediatorHttp Include="$(IntermediateOutputPath)all-collections\used-collections.json"
+        <MediatorHttp Include="$(IntermediateOutputPath)default\used-collections.json"
                       Namespace="AllCollectionsApi"
                       ContractPostfix="HttpRequest"
                       GenerateJsonConverters="true"
@@ -158,6 +137,13 @@
                       ContractPostfix="HttpRequest"
                       GenerateJsonConverters="true"
                       Visible="false"/>
+        <!--numeric enums (UseEnumNames, x-enumFlags, long), decimal and byte[] formats (OpenApiEnumSerializationTests)-->
+        <MediatorHttp Include="SourceGeneration\enums.json"
+                      Namespace="EnumsApi"
+                      ContractPostfix="HttpRequest"
+                      GenerateJsonConverters="true"
+                      UseEnumNames="true"
+                      Visible="false"/>
         <!--member, body and response shapes read back through the generated resolver alone (OpenApiResolverCoverageTests)-->
         <MediatorHttp Include="SourceGeneration\resolver-coverage.json"
                       Namespace="ResolverCoverageApi"
@@ -170,20 +156,8 @@
         <Copy SourceFiles="SourceGeneration\polymorphism-union.json;SourceGeneration\polymorphism-inheritance.json"
               DestinationFolder="$(IntermediateOutputPath)polymorphism"
               SkipUnchangedFiles="true"/>
-        <Copy SourceFiles="SourceGeneration\enums.json"
-              DestinationFolder="$(IntermediateOutputPath)lenient"
-              SkipUnchangedFiles="true"/>
-        <Copy SourceFiles="SourceGeneration\enums.json"
-              DestinationFolder="$(IntermediateOutputPath)plain"
-              SkipUnchangedFiles="true"/>
-        <Copy SourceFiles="SourceGeneration\used-collections.json"
-              DestinationFolder="$(IntermediateOutputPath)all-collections"
-              SkipUnchangedFiles="true"/>
-        <Copy SourceFiles="SourceGeneration\unknown-values.json"
-              DestinationFolder="$(IntermediateOutputPath)unknown-strict"
-              SkipUnchangedFiles="true"/>
-        <Copy SourceFiles="SourceGeneration\unknown-values.json"
-              DestinationFolder="$(IntermediateOutputPath)unknown-off"
+        <Copy SourceFiles="SourceGeneration\tolerant-enums.json;SourceGeneration\unknown-values.json;SourceGeneration\used-collections.json"
+              DestinationFolder="$(IntermediateOutputPath)default"
               SkipUnchangedFiles="true"/>
     </Target>
 

@@ -180,12 +180,10 @@ public class JsonConverterSourceGenerator : IIncrementalGenerator
     /// <paramref name="enumHelper"/> names for a type (fully qualified, null for no such enum) instead of
     /// the <see cref="System.Text.Json.JsonSerializerOptions"/>. <paramref name="throughOptions"/> gets the
     /// type of every member that is still read and written through the options' JsonTypeInfo, so the
-    /// caller can provide metadata for it. With <paramref name="ignoreUnknownEnumValues"/> (IgnoreUnknownValues of the
-    /// document) a value the helper does not know reads as absent: <c>null</c> for <c>E?</c>, left out of <c>List&lt;E&gt;</c>
-    /// (<c>E</c> gets <c>default</c> from the helper itself).
+    /// caller can provide metadata for it.
     /// </summary>
-    public static void GenerateJsonConverter(SourceProductionContext context, INamedTypeSymbol typeSymbol, Func<string, string?> enumHelper, Action<string> throughOptions, bool ignoreUnknownEnumValues = false)
-        => GenerateJsonConverter(context, typeSymbol, attachAttribute: true, enumHelper, throughOptions, ignoreUnknownEnumValues);
+    public static void GenerateJsonConverter(SourceProductionContext context, INamedTypeSymbol typeSymbol, Func<string, string?> enumHelper, Action<string> throughOptions)
+        => GenerateJsonConverter(context, typeSymbol, attachAttribute: true, enumHelper, throughOptions);
 
 
     /// <summary>
@@ -202,7 +200,7 @@ public class JsonConverterSourceGenerator : IIncrementalGenerator
         => GenerateJsonConverter(context, typeSymbol, attachAttribute, null, null);
 
 
-    static void GenerateJsonConverter(SourceProductionContext context, INamedTypeSymbol typeSymbol, bool attachAttribute, Func<string, string?>? enumHelper, Action<string>? throughOptions, bool ignoreUnknownEnumValues = false)
+    static void GenerateJsonConverter(SourceProductionContext context, INamedTypeSymbol typeSymbol, bool attachAttribute, Func<string, string?>? enumHelper, Action<string>? throughOptions)
     {
         // Get the syntax node for the type symbol to check if it's partial
         var syntaxReferences = typeSymbol.DeclaringSyntaxReferences;
@@ -266,110 +264,9 @@ public class JsonConverterSourceGenerator : IIncrementalGenerator
             return;
         }
 
-        GenerateJsonConverter(context, typeInfo, enumHelper, throughOptions, ignoreUnknownEnumValues);
+        GenerateJsonConverter(context, typeInfo, enumHelper, throughOptions);
         if (attachAttribute)
             GeneratePartialTypeWithAttribute(context, typeInfo);
-    }
-
-
-    /// <summary>
-    /// A member typed as a generated OpenAPI enum: <c>E</c>, <c>E?</c> (<see cref="IsNullable"/>) or <c>List&lt;E&gt;</c>
-    /// (<see cref="ListElement"/>). <see cref="IgnoreUnknown"/>: the helper has <c>TryRead</c>/<c>ReadOrNull</c> (IgnoreUnknownValues).
-    /// </summary>
-    sealed record EnumMember(string Helper, bool IsNullable, string? ListElement, bool IgnoreUnknown = false);
-
-    static EnumMember? GetEnumMember(PropertyInfo prop, Func<string, string?>? enumHelper, bool ignoreUnknown)
-    {
-        if (enumHelper == null)
-            return null;
-
-        // the enums are not part of the compilation the converter is generated from, so the type is matched by name
-        var nullable = prop.TypeName.EndsWith("?", StringComparison.Ordinal);
-        var type = nullable ? prop.TypeName.Substring(0, prop.TypeName.Length - 1) : prop.TypeName;
-        if (enumHelper(type) is { } helper)
-            return new EnumMember(helper, nullable, null, ignoreUnknown);
-
-        const string list = "global::System.Collections.Generic.List<";
-        if (!nullable && type.StartsWith(list, StringComparison.Ordinal) && type.EndsWith(">", StringComparison.Ordinal))
-        {
-            var element = type.Substring(list.Length, type.Length - list.Length - 1);
-            if (enumHelper(element) is { } elementHelper)
-                return new EnumMember(elementHelper, true, element, ignoreUnknown);
-        }
-        return null;
-    }
-
-
-    static void AppendEnumMemberWrite(StringBuilder sb, PropertyInfo prop, EnumMember member)
-    {
-        var value = $"value.{prop.Name}";
-        var statements = member.ListElement == null
-            ? new[] { $"{member.Helper}.Write(writer, {value}{(member.IsNullable ? ".Value" : "")});" }
-            : new[]
-            {
-                "writer.WriteStartArray();",
-                $"foreach (var __item in {value})",
-                $"    {member.Helper}.Write(writer, __item);",
-                "writer.WriteEndArray();"
-            };
-
-        if (member.IsNullable && prop.OmitWhenNull)
-        {
-            sb.AppendLine($"        if ({value} != null)");
-            sb.AppendLine("        {");
-            sb.AppendLine($"            writer.WritePropertyName(\"{prop.JsonPropertyName}\");");
-            foreach (var statement in statements)
-                sb.AppendLine($"            {statement}");
-            sb.AppendLine("        }");
-            return;
-        }
-
-        sb.AppendLine($"        writer.WritePropertyName(\"{prop.JsonPropertyName}\");");
-        if (!member.IsNullable)
-        {
-            foreach (var statement in statements)
-                sb.AppendLine($"        {statement}");
-            return;
-        }
-
-        sb.AppendLine($"        if ({value} == null)");
-        sb.AppendLine("            writer.WriteNullValue();");
-        sb.AppendLine("        else");
-        sb.AppendLine("        {");
-        foreach (var statement in statements)
-            sb.AppendLine($"            {statement}");
-        sb.AppendLine("        }");
-    }
-
-
-    static void AppendEnumMemberRead(StringBuilder sb, string target, EnumMember member)
-    {
-        sb.AppendLine("                    if (reader.TokenType != JsonTokenType.Null)");
-        if (member.ListElement == null)
-        {
-            // IgnoreUnknownValues: an unknown value of E? reads as null (Read already gives default for E)
-            var read = member.IgnoreUnknown && member.IsNullable ? "ReadOrNull" : "Read";
-            sb.AppendLine($"                        {target} = {member.Helper}.{read}(ref reader, options);");
-            return;
-        }
-
-        sb.AppendLine("                    {");
-        sb.AppendLine("                        if (reader.TokenType != JsonTokenType.StartArray)");
-        sb.AppendLine("                            throw new JsonException(\"Expected StartArray token\");");
-        sb.AppendLine($"                        var __items = new global::System.Collections.Generic.List<{member.ListElement}>();");
-        sb.AppendLine("                        while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)");
-        if (member.IgnoreUnknown)
-        {
-            // IgnoreUnknownValues: an unknown element is left out
-            sb.AppendLine($"                            if ({member.Helper}.TryRead(ref reader, options, out var __item))");
-            sb.AppendLine("                                __items.Add(__item);");
-        }
-        else
-        {
-            sb.AppendLine($"                            __items.Add({member.Helper}.Read(ref reader, options));");
-        }
-        sb.AppendLine($"                        {target} = __items;");
-        sb.AppendLine("                    }");
     }
     
 
@@ -439,7 +336,7 @@ public class JsonConverterSourceGenerator : IIncrementalGenerator
         => GenerateJsonConverter(context, typeInfo, null, null);
 
 
-    static void GenerateJsonConverter(SourceProductionContext context, TypeInfo typeInfo, Func<string, string?>? enumHelper, Action<string>? throughOptions, bool ignoreUnknownEnumValues = false)
+    static void GenerateJsonConverter(SourceProductionContext context, TypeInfo typeInfo, Func<string, string?>? enumHelper, Action<string>? throughOptions)
     {
         var sb = new StringBuilder();
         
@@ -481,9 +378,9 @@ public class JsonConverterSourceGenerator : IIncrementalGenerator
         var throughMetadata = false;
         foreach (var prop in typeInfo.Properties)
         {
-            if (GetEnumMember(prop, enumHelper, ignoreUnknownEnumValues) is { } enumMember)
+            if (OpenApiEnumJson.Member.For(prop.TypeName, enumHelper) is { } enumMember)
             {
-                AppendEnumMemberWrite(sb, prop, enumMember);
+                enumMember.AppendWrite(sb, prop.Name, prop.JsonPropertyName, prop.OmitWhenNull);
                 continue;
             }
 
@@ -588,9 +485,9 @@ public class JsonConverterSourceGenerator : IIncrementalGenerator
             }
             
             var targetVariable = isRecord ? ToCamelCase(prop.Name) : $"result.{prop.Name}";
-            if (GetEnumMember(prop, enumHelper, ignoreUnknownEnumValues) is { } enumMember)
+            if (OpenApiEnumJson.Member.For(prop.TypeName, enumHelper) is { } enumMember)
             {
-                AppendEnumMemberRead(sb, targetVariable, enumMember);
+                enumMember.AppendRead(sb, targetVariable);
                 sb.AppendLine("                    break;");
                 continue;
             }
