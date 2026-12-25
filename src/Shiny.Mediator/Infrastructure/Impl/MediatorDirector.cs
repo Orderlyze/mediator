@@ -20,6 +20,11 @@ public class MediatorDirector(
 
     /// <inheritdoc/>
     public IRequestExecutor GetRequestExecutor<TResult>(IRequest<TResult> request)
+        // an executor goes by the contract, and asked for object it closes CanHandle once instead of once per result
+        => request is IRequest<object> any ? this.Find(any) : this.Find(request);
+
+
+    IRequestExecutor Find<TResult>(IRequest<TResult> request)
     {
         foreach (var exe in requestExecutors)
         {

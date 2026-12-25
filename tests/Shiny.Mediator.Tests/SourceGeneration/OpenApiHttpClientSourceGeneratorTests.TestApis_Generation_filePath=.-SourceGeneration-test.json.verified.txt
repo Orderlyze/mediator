@@ -237,7 +237,13 @@ internal sealed class HelloRequestExecutor : global::Shiny.Mediator.Infrastructu
         var index = IndexOf(request);
         var task = this.Dispatch(index, request, context, cancellationToken);
         // TResult is the declared result unless the caller asked through a covariant base (IRequest<out TResult>)
-        return task as global::System.Threading.Tasks.Task<TResult> ?? Await<TResult>(index, task);
+        if (task is global::System.Threading.Tasks.Task<TResult> declared)
+            return declared;
+
+        // A chain shared by all contracts (SharedRequestChain) hands out a task of object, which is only awaited
+        return task is global::System.Threading.Tasks.Task<object>
+            ? global::System.Runtime.CompilerServices.Unsafe.As<global::System.Threading.Tasks.Task<TResult>>(task)
+            : Await<TResult>(index, task);
     }
 
     global::System.Threading.Tasks.Task Dispatch(int index, object request, global::Shiny.Mediator.IMediatorContext context, global::System.Threading.CancellationToken cancellationToken)

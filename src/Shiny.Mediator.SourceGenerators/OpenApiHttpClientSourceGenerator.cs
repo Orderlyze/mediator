@@ -302,6 +302,68 @@ public class OpenApiHttpClientSourceGenerator : IIncrementalGenerator
     }
 
 
+    // Mono (WebAssembly) resolves everything a method names when the method first runs, interpreted or compiled ahead of time: with all models
+    // in one method, the first lookup created every converter class of the client (1,000 models: 50,000 method instances, 64 ms on a fast PC).
+    const int MaxModelsPerMethod = 16;
+
+
+    // One group per model (a few share one by their hash). In the browser only the group of the asked model is touched, found by the model's
+    // name; elsewhere the groups are asked one after the other.
+    static void AppendModelGroups(StringBuilder sb, string resolverName, List<string> models, Action<string> appendModel)
+    {
+        var groups = models
+            .GroupBy(x => ModelGroup(x.Substring(x.LastIndexOf('.') + 1), models.Count))
+            .OrderBy(x => x.Key)
+            .ToList();
+
+        sb.AppendLine("        var model = OperatingSystem.IsBrowser() ? ModelByName(type, options) : ModelInOrder(type, options);");
+        sb.AppendLine("        return model ?? Other(type, options);");
+        sb.AppendLine("    }");
+        sb.AppendLine();
+        sb.AppendLine("    internal static JsonTypeInfo ModelInOrder(Type type, JsonSerializerOptions options)");
+        sb.AppendLine("        => " + String.Join("\n        ?? ", groups.Select(x => $"Models{x.Key}(type, options)")) + ";");
+        sb.AppendLine();
+        sb.AppendLine("    internal static JsonTypeInfo ModelByName(Type type, JsonSerializerOptions options)");
+        sb.AppendLine("    {");
+        sb.AppendLine("        var model = type.IsArray ? type.GetElementType() : type.IsGenericType ? type.GetGenericArguments()[0] : type;");
+        sb.AppendLine($"        if (model.Assembly != typeof({resolverName}).Assembly)");
+        sb.AppendLine("            return null;");
+        sb.AppendLine("        var hash = 2166136261u;");
+        sb.AppendLine("        foreach (var c in model.Name)");
+        sb.AppendLine("            hash = unchecked((hash ^ c) * 16777619u);");
+        sb.AppendLine($"        return (hash % {models.Count}u) switch");
+        sb.AppendLine("        {");
+        foreach (var group in groups)
+            sb.AppendLine($"            {group.Key} => Models{group.Key}(type, options),");
+        sb.AppendLine("            _ => null");
+        sb.AppendLine("        };");
+        sb.AppendLine("    }");
+        foreach (var group in groups)
+        {
+            sb.AppendLine();
+            sb.AppendLine($"    static JsonTypeInfo Models{group.Key}(Type type, JsonSerializerOptions options)");
+            sb.AppendLine("    {");
+            foreach (var fqn in group)
+                appendModel(fqn);
+            sb.AppendLine("        return null;");
+            sb.AppendLine("    }");
+        }
+        sb.AppendLine();
+        sb.AppendLine("    static JsonTypeInfo Other(Type type, JsonSerializerOptions options)");
+        sb.AppendLine("    {");
+    }
+
+
+    // FNV-1a, the same as in the generated ModelByName
+    static uint ModelGroup(string name, int groups)
+    {
+        var hash = 2166136261u;
+        foreach (var c in name)
+            hash = unchecked((hash ^ c) * 16777619u);
+        return hash % (uint)groups;
+    }
+
+
     static void GenerateJsonResolver(
         SourceProductionContext context,
         MediatorHttpItemConfig config,
@@ -350,16 +412,52 @@ public class OpenApiHttpClientSourceGenerator : IIncrementalGenerator
         sb.AppendLine("{");
         sb.AppendLine($"    internal static readonly {resolverName} Instance = new();");
         sb.AppendLine();
-        sb.AppendLine("    public JsonTypeInfo GetTypeInfo(Type type, JsonSerializerOptions options)");
-        sb.AppendLine("    {");
+
+        // UsedCollectionsOnly: only the collections generated code reaches through the options; each
+        // entry is a generic instantiation per model in AOT/ReadyToRun code (List<T>, T[], their metadata).
+        var listElements = new HashSet<string>(modelGenerator.ListElementTypeNames.Select(x => QualifiedName(x, config)), StringComparer.Ordinal);
+        var arrayElements = new HashSet<string>(modelGenerator.ArrayElementTypeNames.Select(x => QualifiedName(x, config)), StringComparer.Ordinal);
 
         // Per-type: class element TypeInfo backed by the source-generated JsonConverter.
-        foreach (var fqn in ordered)
+        void AppendModel(string fqn)
         {
             var typeRef = $"global::{fqn}";
             var converterRef = $"global::{fqn}JsonConverter";
             sb.AppendLine($"        if (type == typeof({typeRef}))");
             sb.AppendLine($"            return JsonMetadataServices.CreateValueInfo<{typeRef}>(options, new {converterRef}());");
+        }
+
+        // Per-type: collection wrappers (List<T>, T[]) using metadata services factories. Element
+        // TypeInfo is looked up via this same resolver — they compose cleanly inside one assembly.
+        void AppendModelCollections(string fqn)
+        {
+            var typeRef = $"global::{fqn}";
+            if (!config.UsedCollectionsOnly || listElements.Contains(fqn))
+            {
+                sb.AppendLine($"        if (type == typeof(global::System.Collections.Generic.List<{typeRef}>))");
+                sb.AppendLine($"            return CreateList<{typeRef}>(options);");
+            }
+            if (!config.UsedCollectionsOnly || arrayElements.Contains(fqn))
+            {
+                sb.AppendLine($"        if (type == typeof({typeRef}[]))");
+                sb.AppendLine($"            return CreateArray<{typeRef}>(options);");
+            }
+        }
+
+        sb.AppendLine("    public JsonTypeInfo GetTypeInfo(Type type, JsonSerializerOptions options)");
+        sb.AppendLine("    {");
+        var grouped = ordered.Count > MaxModelsPerMethod;
+        if (grouped)
+        {
+            AppendModelGroups(sb, resolverName, ordered, fqn =>
+            {
+                AppendModel(fqn);
+                AppendModelCollections(fqn);
+            });
+        }
+        else
+        {
+            ordered.ForEach(AppendModel);
         }
 
         // Per-enum: register the enum and its Nullable<T> counterpart with the right converter.
@@ -420,26 +518,8 @@ public class OpenApiHttpClientSourceGenerator : IIncrementalGenerator
             sb.AppendLine($"            return JsonMetadataServices.CreateValueInfo<{scalar}?>(options, GetCustomConverter<{scalar}?>(options) ?? JsonMetadataServices.GetNullableConverter<{scalar}>(CreateScalar<{scalar}>(options, JsonMetadataServices.{OpenApiModelGenerator.ScalarConverter(scalar)})));");
         }
 
-        // Per-type: collection wrappers (List<T>, T[]) using metadata services factories. Element
-        // TypeInfo is looked up via this same resolver — they compose cleanly inside one assembly.
-        // UsedCollectionsOnly: only the collections generated code reaches through the options; each
-        // entry is a generic instantiation per model in AOT/ReadyToRun code (List<T>, T[], their metadata).
-        var listElements = new HashSet<string>(modelGenerator.ListElementTypeNames.Select(x => QualifiedName(x, config)), StringComparer.Ordinal);
-        var arrayElements = new HashSet<string>(modelGenerator.ArrayElementTypeNames.Select(x => QualifiedName(x, config)), StringComparer.Ordinal);
-        foreach (var fqn in ordered)
-        {
-            var typeRef = $"global::{fqn}";
-            if (!config.UsedCollectionsOnly || listElements.Contains(fqn))
-            {
-                sb.AppendLine($"        if (type == typeof(global::System.Collections.Generic.List<{typeRef}>))");
-                sb.AppendLine($"            return CreateList<{typeRef}>(options);");
-            }
-            if (!config.UsedCollectionsOnly || arrayElements.Contains(fqn))
-            {
-                sb.AppendLine($"        if (type == typeof({typeRef}[]))");
-                sb.AppendLine($"            return CreateArray<{typeRef}>(options);");
-            }
-        }
+        if (!grouped)
+            ordered.ForEach(AppendModelCollections);
 
         // Lists, arrays and Dictionary<string, V> (additionalProperties) of everything else that
         // reaches the options: scalars, enums, nested collections

@@ -11,8 +11,11 @@
         <DisableExtraReferences>False</DisableExtraReferences>
         <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
         
-        <!-- local / CI builds only - release.yml stamps the real version from the v* tag with -p:Version -->
-        <Version Condition="'$(Version)' == ''">0.0.0-dev</Version>
+        <!--
+            local / CI builds only - release.yml stamps the real version from the v* tag with -p:Version.
+            Fork: the version it is based on, because the web head swaps the assemblies of the package for these.
+        -->
+        <Version Condition="'$(Version)' == ''">7.0.0-dev</Version>
         <Description>Shiny Mediator - A mediator pattern for all .NET Apps</Description>
         <PackageLicenseExpression>MIT</PackageLicenseExpression>
         <Copyright>Copyright (c) $([System.DateTime]::Now.Year) Allan Ritchie</Copyright>

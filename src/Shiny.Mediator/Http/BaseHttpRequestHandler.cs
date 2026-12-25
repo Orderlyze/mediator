@@ -136,13 +136,17 @@ public abstract class BaseHttpRequestHandler(HttpHandlerServices services)
     /// response into <typeparamref name="TResult"/>. Applies decoration and the
     /// configured <c>Mediator:Http:Timeout</c>.
     /// </summary>
-    [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "GetValue will not be trimmed")]
-    protected virtual async Task<TResult> HandleRequest<TRequest, TResult>(
+    protected virtual Task<TResult> HandleRequest<TRequest, TResult>(
         HttpRequestMessage httpRequest,
         TRequest request, 
         IMediatorContext context, 
         CancellationToken cancellationToken
-    )
+    ) => this.HandleResult<TResult>(httpRequest, context, cancellationToken);
+
+
+    // closed once per result instead of once per contract
+    [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "GetValue will not be trimmed")]
+    async Task<TResult> HandleResult<TResult>(HttpRequestMessage httpRequest, IMediatorContext context, CancellationToken cancellationToken)
     {
         await this.Decorate(context, httpRequest, cancellationToken).ConfigureAwait(false);
         var timeoutSeconds = services.Configuration?.GetValue("Mediator:Http:Timeout", 20) ?? 20;

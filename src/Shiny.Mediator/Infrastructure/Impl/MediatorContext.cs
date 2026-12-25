@@ -91,7 +91,7 @@ class MediatorContext(
     
     public T? TryGetValue<T>(string key)
     {
-        if (this.Headers.TryGetValue(key, out var value) && value is T t)
+        if (this.store.TryGetValue(key, out var value) && value is T t)
             return t;
 
         return default;

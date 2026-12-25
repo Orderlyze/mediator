@@ -144,6 +144,12 @@
                       GenerateJsonConverters="true"
                       UseEnumNames="true"
                       Visible="false"/>
+        <!--more models and requests than fit into one generated method: resolver and executor split them into groups (OpenApiManyModelsTests)-->
+        <MediatorHttp Include="SourceGeneration\many-models.json"
+                      Namespace="ManyModelsApi"
+                      ContractPostfix="HttpRequest"
+                      GenerateJsonConverters="true"
+                      Visible="false"/>
         <!--member, body and response shapes read back through the generated resolver alone (OpenApiResolverCoverageTests)-->
         <MediatorHttp Include="SourceGeneration\resolver-coverage.json"
                       Namespace="ResolverCoverageApi"

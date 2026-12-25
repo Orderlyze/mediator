@@ -16,19 +16,27 @@ public class CachingRequestMiddleware<TRequest, TResult>(
     ILogger<CachingRequestMiddleware<TRequest, TResult>>? logger = null,
     IConfiguration? configuration = null
 )
-: IRequestMiddleware<TRequest, TResult> where TRequest : IRequest<TResult>
+: IRequestMiddleware<TRequest, TResult>, INeedsResultType where TRequest : IRequest<TResult>
 {
+    // a stored result is read back as what it is
+    bool INeedsResultType.NeedsResultType(IMediatorContext context) => this.GetItemConfig(context, (TRequest)context.Message) != null;
+
+
     /// <inheritdoc/>
-    public async Task<TResult> Process(
+    public Task<TResult> Process(
         IMediatorContext context,
         RequestHandlerDelegate<TResult> next,
         CancellationToken cancellationToken
     )
     {
+        // most requests are not cached: they pass without a state machine
         var config = this.GetItemConfig(context, (TRequest)context.Message);
-        if (config == null)
-            return await next().ConfigureAwait(false);
+        return config == null ? next() : this.ProcessCached(context, next, config);
+    }
 
+
+    async Task<TResult> ProcessCached(IMediatorContext context, RequestHandlerDelegate<TResult> next, CacheItemConfig config)
+    {
         var cacheKey = contractKeyProvider.GetContractKey(context.Message!);
         TResult result = default!;
         

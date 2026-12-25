@@ -40,27 +40,60 @@ namespace TestAssembly;
 [global::System.CodeDom.Compiler.GeneratedCodeAttribute("Shiny.Mediator.SourceGenerators", "6.0.0")]
 internal class GeneratedMediatorRequestExecutor : global::Shiny.Mediator.Infrastructure.RequestExecutor
 {
-    public override async global::System.Threading.Tasks.Task<TResult> Request<TResult>(
+    static readonly global::System.Collections.Generic.Dictionary<global::System.Type, int> Requests = new(1)
+    {
+        [typeof(global::TestApp.MyRequest)] = 0,
+    };
+
+    static int IndexOf(object request)
+    {
+        // a request derived from a handled one goes to that handler
+        for (var type = request.GetType(); type is not null; type = type.BaseType)
+        {
+            if (Requests.TryGetValue(type, out var index))
+                return index;
+        }
+        return -1;
+    }
+
+    public override bool CanHandle<TResult>(global::Shiny.Mediator.IRequest<TResult> request) => IndexOf(request) >= 0;
+
+    public override global::System.Threading.Tasks.Task<TResult> Request<TResult>(
         global::Shiny.Mediator.IMediatorContext context,
         global::Shiny.Mediator.IRequest<TResult> request,
         global::System.Threading.CancellationToken cancellationToken)
     {
-        if (request is global::TestApp.MyRequest p0)
+        var index = IndexOf(request);
+        var task = this.Dispatch(index, request, context, cancellationToken);
+        // TResult is the declared result unless the caller asked through a covariant base (IRequest<out TResult>)
+        if (task is global::System.Threading.Tasks.Task<TResult> declared)
+            return declared;
+
+        // A chain shared by all contracts (SharedRequestChain) hands out a task of object, which is only awaited
+        return task is global::System.Threading.Tasks.Task<object>
+            ? global::System.Runtime.CompilerServices.Unsafe.As<global::System.Threading.Tasks.Task<TResult>>(task)
+            : Await<TResult>(index, task);
+    }
+
+    global::System.Threading.Tasks.Task Dispatch(int index, object request, global::Shiny.Mediator.IMediatorContext context, global::System.Threading.CancellationToken cancellationToken)
+        => index switch
         {
-            object result = await this.Execute<global::TestApp.MyRequest, string>(p0, context, cancellationToken);
-            return (TResult)result;
-        }
+            0 => this.Execute<global::TestApp.MyRequest, string>((global::TestApp.MyRequest)request, context, cancellationToken),
+            _ => throw new global::System.InvalidOperationException("Unknown request type " + request.GetType().FullName)
+        };
 
-        throw new global::System.InvalidOperationException("Unknown request type");
-    }
+    static async global::System.Threading.Tasks.Task<TResult> Await<TResult>(int index, global::System.Threading.Tasks.Task task)
+        => (TResult)await Box(index, task).ConfigureAwait(false);
 
-    public override bool CanHandle<TResult>(global::Shiny.Mediator.IRequest<TResult> request)
-    {
-        if (request is global::TestApp.MyRequest)
-            return true;
+    static async global::System.Threading.Tasks.Task<object> Boxed<T>(global::System.Threading.Tasks.Task task)
+        => await ((global::System.Threading.Tasks.Task<T>)task).ConfigureAwait(false);
 
-        return false;
-    }
+    static global::System.Threading.Tasks.Task<object> Box(int index, global::System.Threading.Tasks.Task task)
+        => index switch
+        {
+            0 => Boxed<string>(task),
+            _ => throw new global::System.InvalidOperationException("Unknown request index")
+        };
 }
 
     },

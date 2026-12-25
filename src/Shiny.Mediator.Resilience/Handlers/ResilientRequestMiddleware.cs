@@ -19,7 +19,7 @@ public class ResilientRequestMiddleware<TRequest, TResult>(
 ) : IRequestMiddleware<TRequest, TResult> where TRequest : IRequest<TResult>
 {
     /// <inheritdoc/>
-    public async Task<TResult> Process(
+    public Task<TResult> Process(
         IMediatorContext context,
         RequestHandlerDelegate<TResult> next,
         CancellationToken cancellationToken
@@ -38,9 +38,19 @@ public class ResilientRequestMiddleware<TRequest, TResult>(
             if (attribute != null)
                 pipeline = pipelineProvider.GetPipeline(attribute.ConfigurationKey.ToLower());
         }
-        if (pipeline == null)
-            return await next().ConfigureAwait(false);
 
+        // most requests have no pipeline: they pass without a state machine
+        return pipeline == null ? next() : this.ProcessResilient(pipeline, context, next, cancellationToken);
+    }
+
+
+    async Task<TResult> ProcessResilient(
+        ResiliencePipeline pipeline,
+        IMediatorContext context,
+        RequestHandlerDelegate<TResult> next,
+        CancellationToken cancellationToken
+    )
+    {
         // it can't cancel properly here... may need to make next take a CancellationToken
         logger?.LogDebug("Resilience Enabled - {Request}", context.Message);
         var result = await pipeline

@@ -285,43 +285,7 @@ internal static class HttpHandlerCodeGenerator
         sb.AppendLine();
         sb.AppendLine("    public override bool CanHandle<TResult>(global::Shiny.Mediator.IRequest<TResult> request) => IndexOf(request) >= 0;");
         sb.AppendLine();
-        // The arms must not depend on TResult: under NativeAOT the runtime builds the generic dictionary of Request<TResult> for every
-        // new result type, and an arm like As<Result_i, TResult> put every operation of the client into each of these dictionaries.
-        sb.AppendLine("    public override global::System.Threading.Tasks.Task<TResult> Request<TResult>(");
-        sb.AppendLine("        global::Shiny.Mediator.IMediatorContext context,");
-        sb.AppendLine("        global::Shiny.Mediator.IRequest<TResult> request,");
-        sb.AppendLine("        global::System.Threading.CancellationToken cancellationToken)");
-        sb.AppendLine("    {");
-        sb.AppendLine("        var index = IndexOf(request);");
-        sb.AppendLine("        var task = this.Dispatch(index, request, context, cancellationToken);");
-        sb.AppendLine("        // TResult is the declared result unless the caller asked through a covariant base (IRequest<out TResult>)");
-        sb.AppendLine("        return task as global::System.Threading.Tasks.Task<TResult> ?? Await<TResult>(index, task);");
-        sb.AppendLine("    }");
-        sb.AppendLine();
-        sb.AppendLine("    global::System.Threading.Tasks.Task Dispatch(int index, object request, global::Shiny.Mediator.IMediatorContext context, global::System.Threading.CancellationToken cancellationToken)");
-        sb.AppendLine("        => index switch");
-        sb.AppendLine("        {");
-        for (var i = 0; i < handlers.Count; i++)
-        {
-            var h = handlers[i];
-            sb.AppendLine($"            {i} => this.Execute<{h.RequestTypeFullName}, {h.ResultTypeFullName}>(({h.RequestTypeFullName})request, context, cancellationToken),");
-        }
-        sb.AppendLine("            _ => throw new global::System.InvalidOperationException(\"Unknown request type \" + request.GetType().FullName)");
-        sb.AppendLine("        };");
-        sb.AppendLine();
-        sb.AppendLine("    static async global::System.Threading.Tasks.Task<TResult> Await<TResult>(int index, global::System.Threading.Tasks.Task task)");
-        sb.AppendLine("        => (TResult)await Box(index, task).ConfigureAwait(false);");
-        sb.AppendLine();
-        sb.AppendLine("    static async global::System.Threading.Tasks.Task<object> Boxed<T>(global::System.Threading.Tasks.Task task)");
-        sb.AppendLine("        => await ((global::System.Threading.Tasks.Task<T>)task).ConfigureAwait(false);");
-        sb.AppendLine();
-        sb.AppendLine("    static global::System.Threading.Tasks.Task<object> Box(int index, global::System.Threading.Tasks.Task task)");
-        sb.AppendLine("        => index switch");
-        sb.AppendLine("        {");
-        for (var i = 0; i < handlers.Count; i++)
-            sb.AppendLine($"            {i} => Boxed<{handlers[i].ResultTypeFullName}>(task),");
-        sb.AppendLine("            _ => throw new global::System.InvalidOperationException(\"Unknown request index\")");
-        sb.AppendLine("        };");
+        RequestExecutorCodeGenerator.AppendRequest(sb, handlers.Select(h => (h.RequestTypeFullName, h.ResultTypeFullName)).ToList());
         sb.AppendLine("}");
     }
 

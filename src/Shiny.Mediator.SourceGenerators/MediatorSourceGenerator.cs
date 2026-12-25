@@ -369,46 +369,41 @@ public class MediatorSourceGenerator : IIncrementalGenerator
         sb.AppendLine($"internal class {executorClassName} : global::Shiny.Mediator.Infrastructure.RequestExecutor");
         sb.AppendLine("{");
 
-        // Request method
-        sb.AppendLine("    public override async global::System.Threading.Tasks.Task<TResult> Request<TResult>(");
-        sb.AppendLine("        global::Shiny.Mediator.IMediatorContext context,");
-        sb.AppendLine("        global::Shiny.Mediator.IRequest<TResult> request,");
-        sb.AppendLine("        global::System.Threading.CancellationToken cancellationToken)");
+        // One arm per request type; a second handler of the same request was never reached before either
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var requests = handlers
+            .Select(h => (Symbol: h.RequestType, Request: GetFullTypeName(h.RequestType), Result: GetFullTypeName(h.ResultType)))
+            .Where(x => seen.Add(x.Request))
+            .ToList();
+
+        sb.AppendLine($"    static readonly global::System.Collections.Generic.Dictionary<global::System.Type, int> Requests = new({requests.Count})");
         sb.AppendLine("    {");
-
-        for (int i = 0; i < handlers.Count; i++)
+        for (var i = 0; i < requests.Count; i++)
+            sb.AppendLine($"        [typeof({requests[i].Request})] = {i},");
+        sb.AppendLine("    };");
+        sb.AppendLine();
+        sb.AppendLine("    static int IndexOf(object request)");
+        sb.AppendLine("    {");
+        sb.AppendLine("        // a request derived from a handled one goes to that handler");
+        sb.AppendLine("        for (var type = request.GetType(); type is not null; type = type.BaseType)");
+        sb.AppendLine("        {");
+        sb.AppendLine("            if (Requests.TryGetValue(type, out var index))");
+        sb.AppendLine("                return index;");
+        sb.AppendLine("        }");
+        for (var i = 0; i < requests.Count; i++)
         {
-            var handler = handlers[i];
-            var requestTypeFull = GetFullTypeName(handler.RequestType);
-            var resultTypeFull = GetFullTypeName(handler.ResultType);
-
-            sb.AppendLine($"        if (request is {requestTypeFull} p{i})");
-            sb.AppendLine("        {");
-            sb.AppendLine($"            object result = await this.Execute<{requestTypeFull}, {resultTypeFull}>(p{i}, context, cancellationToken);");
-            sb.AppendLine( "            return (TResult)result;");
-            sb.AppendLine("        }");
-            sb.AppendLine();
+            if (requests[i].Symbol.TypeKind == TypeKind.Interface)
+            {
+                sb.AppendLine($"        if (request is {requests[i].Request})");
+                sb.AppendLine($"            return {i};");
+            }
         }
-
-        sb.AppendLine("        throw new global::System.InvalidOperationException(\"Unknown request type\");");
+        sb.AppendLine("        return -1;");
         sb.AppendLine("    }");
         sb.AppendLine();
-
-        // CanHandle method
-        sb.AppendLine("    public override bool CanHandle<TResult>(global::Shiny.Mediator.IRequest<TResult> request)");
-        sb.AppendLine("    {");
-
-        for (var i = 0; i < handlers.Count; i++)
-        {
-            var handler = handlers[i];
-            var requestTypeFull = GetFullTypeName(handler.RequestType);
-            sb.AppendLine($"        if (request is {requestTypeFull})");
-            sb.AppendLine( "            return true;");
-            sb.AppendLine();
-        }
-
-        sb.AppendLine("        return false;");
-        sb.AppendLine("    }");
+        sb.AppendLine("    public override bool CanHandle<TResult>(global::Shiny.Mediator.IRequest<TResult> request) => IndexOf(request) >= 0;");
+        sb.AppendLine();
+        RequestExecutorCodeGenerator.AppendRequest(sb, requests.Select(x => (x.Request, x.Result)).ToList());
         sb.AppendLine("}");
 
         return sb.ToString();
